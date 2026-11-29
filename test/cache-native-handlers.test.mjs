@@ -232,4 +232,11 @@ test('after a restart Next status pages keep their build-time prerender and stat
   fresh();const p=provider(started),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
   const hit=await handler.get('/_not-found',{kind:'APP_PAGE'});
   assert.equal(hit.value.status,404);
+  // Next16.4's own route-cache key for the same page.
+  fs.mkdirSync(path.join(root,'route-cache/APP_PAGE/owner/$'),{recursive:true});
+  for(const ext of ['html','rsc','meta'])fs.copyFileSync(path.join(root,'app/_not-found.'+ext),path.join(root,'route-cache/APP_PAGE/owner/$/_not-found.'+ext));
+  fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'status',lastModified:{'app/_not-found.html':started-60000,'route-cache/APP_PAGE/owner/$/_not-found.html':started-60000}}));
+  fresh();
+  const keyed=await new BrrrdLegacyCacheHandler({cacheBinding:provider(started).binding,serverDistDir:root}).get('/route-cache/APP_PAGE/owner/$/_not-found',{kind:'APP_PAGE'});
+  assert.equal(keyed?.value?.status,404);
 });
