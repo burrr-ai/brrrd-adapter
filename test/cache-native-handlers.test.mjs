@@ -220,3 +220,16 @@ test('after a restart a build-time prerender older than the ledger renders fresh
   fresh();p=provider(started);handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
   assert.equal((await handler.get('/page',{kind:'APP_PAGE'})).value.html.toString(),'build-time');
 });
+
+test('after a restart Next status pages keep their build-time prerender and status',async t=>{
+  // A fresh render of /_not-found answers 200; the build-time page carries 404.
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'brrrd-native-status-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.mkdirSync(path.join(root,'app'));
+  fs.writeFileSync(path.join(root,'app/_not-found.html'),'not found');fs.writeFileSync(path.join(root,'app/_not-found.rsc'),Buffer.from('flight'));
+  fs.writeFileSync(path.join(root,'app/_not-found.meta'),JSON.stringify({status:404,headers:{'x-next-cache-tags':'_N_T_/_not-found'}}));
+  const started=Date.now();
+  fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'status',lastModified:{'app/_not-found.html':started-60000}}));
+  fresh();const p=provider(started),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  const hit=await handler.get('/_not-found',{kind:'APP_PAGE'});
+  assert.equal(hit.value.status,404);
+});

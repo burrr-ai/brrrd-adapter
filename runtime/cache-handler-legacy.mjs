@@ -793,6 +793,9 @@ async function writeBuildDiskEntry(cacheFs, pathModule, serverDistDir, cacheKey,
   }
 }
 
+// Next's internal status routes (UNDERSCORE_NOT_FOUND_ROUTE, UNDERSCORE_GLOBAL_ERROR_ROUTE).
+const NEXT_STATUS_ROUTES = new Set(['/_not-found', '/_global-error']);
+
 class BrrrdLegacyCacheHandler {
   constructor(ctx = {}) {
     this.binding = ctx.cacheBinding;
@@ -831,6 +834,9 @@ class BrrrdLegacyCacheHandler {
         if (!hit) {
           parsed = readDiskAppPageEntry(this.serverDistDir, cacheKey, ctx);
           if (!parsed) return null;
+          // Next's own status pages are never app content to revalidate, and a
+          // fresh render cannot reproduce their build-time status (404/500).
+          if (NEXT_STATUS_ROUTES.has(cacheKey)) return parsed;
         } else {
           try { parsed = JSON.parse(new TextDecoder().decode(hit.value), decodeReviver); }
           catch (error) { if (error instanceof SyntaxError) return null; throw error; }
