@@ -37,15 +37,6 @@ function provider(horizon = 0) {
   return {binding,operations,entries,tags};
 }
 const fresh=()=>{globalThis.__brrrd_next_cache_tags_manifest=new Map();};
-// What Next's IncrementalCache decides for an APP_PAGE entry (areTagsExpired on
-// its x-next-cache-tags against this manifest): expired means a blocking fresh
-// render with the entry as the previous one.
-function expiredForNext(hit){
-  const tags=String(hit?.value?.headers?.['x-next-cache-tags']||'').split(',').filter(Boolean);
-  const now=performance.timeOrigin+performance.now(); // Next's own clock
-  return tags.some(tag=>{const expired=globalThis.__brrrd_next_cache_tags_manifest.get(tag)?.expired;
-    return typeof expired==='number'&&expired<=now&&expired>hit.lastModified;});
-}
 
 test('modern native handler preserves binary stream envelope through real framed codec',async()=>{
   fresh();const p=provider(),handler=new BrrrdCacheHandler(p.binding),bytes=new Uint8Array([0,255,128,10]);
@@ -151,10 +142,8 @@ test('native page stale retention and path invalidation use the backend authorit
   await handler.set('timed',{kind:'APP_PAGE',html:'page',rscData:Buffer.from('flight'),headers:{'x-next-cache-tags':'_N_T_/isr'}},{revalidate:5});
   assert.equal(p.operations[0].ttl,0);
   assert.equal((await handler.get('timed',{})).value.html,'page');
-  await new Promise(resolve=>setTimeout(resolve,2));
   await handler.revalidateTag('_N_T_/isr',{expire:0});
-  await new Promise(resolve=>setTimeout(resolve,2)); // the commit time is rounded to the next ms
-  assert.ok(expiredForNext(await handler.get('timed',{})),'Next renders the invalidated page fresh');
+  assert.equal(await handler.get('timed',{}),null);
 });
 
 test('native disk fallback uses original artifact age and cannot revive after path invalidation',async t=>{
@@ -172,8 +161,7 @@ test('native disk fallback uses original artifact age and cannot revive after pa
     assert.equal(await handler.get('/isr',{kind:'APP_PAGE'}),null);
   }
   fs.writeFileSync(sidecar,JSON.stringify({lastModified:{'app/isr.html':generated}}));
-  await handler.revalidateTag('_N_T_/isr',{expire:0});await new Promise(resolve=>setTimeout(resolve,2));
-  assert.ok(expiredForNext(await handler.get('/isr',{kind:'APP_PAGE'})));
+  await handler.revalidateTag('_N_T_/isr',{expire:0});assert.equal(await handler.get('/isr',{kind:'APP_PAGE'}),null);
 });
 
 
@@ -223,17 +211,14 @@ test('after a restart a build-time prerender older than the ledger renders fresh
   const sidecar=at=>fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'restart',lastModified:{'app/page.html':at}}));
   sidecar(started-60000);
   fresh();let p=provider(started),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
-  const old=await handler.get('/page',{kind:'APP_PAGE'});
-  assert.ok(expiredForNext(old),'prerender older than the restart renders fresh');
+  assert.equal(await handler.get('/page',{kind:'APP_PAGE'}),null,'prerender older than the restart');
   // The fresh render is stored after the start and served from then on.
   await handler.set('/page',{kind:'APP_PAGE',html:'fresh',rscData:Buffer.from('flight'),headers:{'x-next-cache-tags':'_N_T_/page'}},{revalidate:0});
-  const stored=await handler.get('/page',{kind:'APP_PAGE'});
-  assert.equal(stored.value.html,'fresh');assert.ok(!expiredForNext(stored));
+  assert.equal((await handler.get('/page',{kind:'APP_PAGE'})).value.html,'fresh');
   // A build made after the process started is served as built.
   sidecar(started+500);
   fresh();p=provider(started);handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
-  const built=await handler.get('/page',{kind:'APP_PAGE'});
-  assert.equal(built.value.html.toString(),'build-time');assert.ok(!expiredForNext(built));
+  assert.equal((await handler.get('/page',{kind:'APP_PAGE'})).value.html.toString(),'build-time');
 });
 
 test('after a restart Next status pages keep their build-time prerender and status',async t=>{
