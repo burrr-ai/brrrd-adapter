@@ -179,7 +179,8 @@ test('publication contains committed data only while another request owns a held
     assert.notEqual(typeof value,'function');assert.ok(!(value instanceof Promise));
     if(value&&typeof value==='object')for(const child of value instanceof Map?value.values():Object.values(value))assertData(child);
   };
-  assertData(tags.tags);assert.equal(map.get('tag').expired,0);
+  // Revision 0 has no record: Next's manifest gets nothing for it.
+  assertData(tags.tags);assert.equal(map.get('tag'),undefined);
   assert.deepEqual(Object.keys(tags.tags.get('tag')).sort(),['committed','epoch','epochFence','known','revision','uncertaintyFence']);
   await tags.update(b,'tag',patch(200,200));assert.equal(tags.read('tag').expired,200);
   held.resolve();await first;assert.equal(tags.read('tag').expired,200);assertData(tags.tags);

@@ -36,7 +36,10 @@ export class CacheTagPublication {
   }
 
   render(tag, state) {
-    if (this.manifest.get(tag) !== state.known || !state.committed) return;
+    // Next judges entries by this manifest. A tag without a record (revision 0)
+    // carries the ledger start, not an app invalidation; the handlers apply
+    // that start themselves (the restart rule), Next never sees it.
+    if (this.manifest.get(tag) !== state.known || !state.committed || state.revision === 0n) return;
     const next = { ...state.committed };
     this.manifest.set(tag, next);
     state.known = next;
@@ -79,7 +82,9 @@ export class CacheTagPublication {
     const state = this.tags.get(tag);
     if (!state?.committed) throw new Error('cache tag has no authoritative snapshot');
     if (state.uncertaintyFence !== null) throw new Error('cache tag outcome unknown; fresh snapshot required');
-    return { ...state.committed };
+    // Revision 0 is a tag without an invalidation record in this ledger: its
+    // times are the ledger's start, not something the app invalidated.
+    return { ...state.committed, recorded: state.revision > 0n };
   }
 
   markUncertain(state) {

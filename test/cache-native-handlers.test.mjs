@@ -240,3 +240,30 @@ test('after a restart Next status pages keep their build-time prerender and stat
   const keyed=await new BrrrdLegacyCacheHandler({cacheBinding:provider(started).binding,serverDistDir:root}).get('/route-cache/APP_PAGE/owner/$/_not-found',{kind:'APP_PAGE'});
   assert.equal(keyed?.value?.status,404);
 });
+
+test('after a restart pages a fresh render cannot replace ignore only the ledger start, not a recorded invalidation',async t=>{
+  // Current behaviour (tech debt): a Cache Components shell is kept across a
+  // restart because regenerating it hangs in workerd; status pages keep 404.
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'brrrd-native-keep-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.mkdirSync(path.join(root,'app'));
+  fs.writeFileSync(path.join(root,'app/shell.html'),'cc shell');
+  fs.writeFileSync(path.join(root,'app/shell.meta'),JSON.stringify({postponed:'resume-state',headers:{'x-next-cache-tags':'_N_T_/shell'}}));
+  fs.writeFileSync(path.join(root,'app/_not-found.html'),'not found');fs.writeFileSync(path.join(root,'app/_not-found.rsc'),Buffer.from('flight'));
+  fs.writeFileSync(path.join(root,'app/_not-found.meta'),JSON.stringify({status:404,headers:{'x-next-cache-tags':'_N_T_/_not-found'}}));
+  const started=Date.now()-1000;
+  fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'keep',lastModified:{'app/shell.html':started-60000,'app/_not-found.html':started-60000}}));
+  const ctx={kind:'APP_PAGE',isRoutePPREnabled:true};
+  fresh();let p=provider(started),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  const shell=await handler.get('/shell',ctx);
+  assert.equal(shell?.value?.html,'cc shell');assert.equal(shell.value.postponed,'resume-state');
+  assert.equal((await handler.get('/_not-found',ctx))?.value?.status,404);
+  // Next judges returned entries by its own tag manifest; the ledger start
+  // must not reach it, or Next regenerates the kept page itself.
+  for(const tag of ['_N_T_/shell','_N_T_/_not-found'])assert.equal(globalThis.__brrrd_next_cache_tags_manifest.get(tag),undefined);
+  // An invalidation recorded after the start still applies to both.
+  const now=Date.now()-1;
+  for(const tag of ['_N_T_/shell','_N_T_/_not-found'])p.tags.set(tag,{tag,status:'committed',epoch:null,revision:'1',stale:now,expired:now});
+  fresh();handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  assert.equal(await handler.get('/shell',ctx),null);
+  assert.equal(await handler.get('/_not-found',ctx),null);
+});

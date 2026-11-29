@@ -596,7 +596,8 @@ export async function nativeCacheBinding(binding) {
 // in request order, from one read point.
 export async function nativeTagState(cache, tags) {
   const publication = cacheTagPublication();
-  const result = { staleAtMs: 0, expiredAtMs: 0 };
+  // recordedExpiredAtMs leaves out tags whose only expiry is the ledger start.
+  const result = { staleAtMs: 0, expiredAtMs: 0, recordedExpiredAtMs: 0 };
   const unique = [...new Set(tags || [])];
   if (unique.length === 0) return result;
   const order = publication.issueRead();
@@ -614,6 +615,7 @@ export async function nativeTagState(cache, tags) {
     const published = publication.read(tag);
     result.staleAtMs = Math.max(result.staleAtMs, published.stale);
     result.expiredAtMs = Math.max(result.expiredAtMs, published.expired);
+    if (published.recorded) result.recordedExpiredAtMs = Math.max(result.recordedExpiredAtMs, published.expired);
   }
   return result;
 }

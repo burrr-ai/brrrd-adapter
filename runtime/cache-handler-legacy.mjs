@@ -801,6 +801,18 @@ function cachePathname(cacheKey) {
   return marker === -1 ? cacheKey : cacheKey.slice(marker + 2);
 }
 
+// The restart rule. Invalidation records do not survive a restart, so a tag
+// without a record reads as invalidated at the ledger start, and a build
+// prerender older than that renders fresh: a revalidatePath before the restart
+// may have been lost. A build prerender that a fresh render cannot replace
+// ignores only that start; a recorded invalidation still applies to it:
+// - Next's status pages: a fresh render answers 200, the build page 404/500.
+// - Cache Components shells (postponed): regenerating a shell hangs in workerd.
+//   Tech debt: remove this case once shell regeneration works.
+function freshRenderCannotReplace(cacheKey, page) {
+  return NEXT_STATUS_ROUTES.has(cachePathname(cacheKey)) || page.value?.postponed != null;
+}
+
 class BrrrdLegacyCacheHandler {
   constructor(ctx = {}) {
     this.binding = ctx.cacheBinding;
@@ -839,9 +851,6 @@ class BrrrdLegacyCacheHandler {
         if (!hit) {
           parsed = readDiskAppPageEntry(this.serverDistDir, cacheKey, ctx);
           if (!parsed) return null;
-          // Next's own status pages are never app content to revalidate, and a
-          // fresh render cannot reproduce their build-time status (404/500).
-          if (NEXT_STATUS_ROUTES.has(cachePathname(cacheKey))) return parsed;
         } else {
           try { parsed = JSON.parse(new TextDecoder().decode(hit.value), decodeReviver); }
           catch (error) { if (error instanceof SyntaxError) return null; throw error; }
@@ -854,8 +863,10 @@ class BrrrdLegacyCacheHandler {
         // Include disk fallbacks and page entries: path tags must not resurrect a
         // prerender after invalidation just because SQLite has no page row yet.
         const state = await nativeTagState(native, tagsForInvalidation(parsed, reconciled.tags, ctx));
-        if (state.expiredAtMs > 0 && state.expiredAtMs <= nowMs()
-          && entryLastModified(parsed) <= state.expiredAtMs) return null;
+        const expiredAtMs = !hit && freshRenderCannotReplace(cacheKey, parsed)
+          ? state.recordedExpiredAtMs : state.expiredAtMs;
+        if (expiredAtMs > 0 && expiredAtMs <= nowMs()
+          && entryLastModified(parsed) <= expiredAtMs) return null;
         return parsed;
       });
       return read.degraded ? null : read.value;
