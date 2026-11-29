@@ -804,13 +804,11 @@ function cachePathname(cacheKey) {
 // The restart rule. Invalidation records do not survive a restart, so a tag
 // without a record reads as invalidated at the ledger start, and a build
 // prerender older than that renders fresh: a revalidatePath before the restart
-// may have been lost. A build prerender that a fresh render cannot replace
-// ignores only that start; a recorded invalidation still applies to it:
-// - Next's status pages: a fresh render answers 200, the build page 404/500.
-// - Cache Components shells (postponed): regenerating a shell hangs in workerd.
-//   Tech debt: remove this case once shell regeneration works.
-function freshRenderCannotReplace(cacheKey, page) {
-  return NEXT_STATUS_ROUTES.has(cachePathname(cacheKey)) || page.value?.postponed != null;
+// may have been lost. Next's status pages are the build prerenders a fresh
+// render cannot replace (it answers 200, the build page 404/500): they ignore
+// only that start, and a recorded invalidation still applies to them.
+function freshRenderCannotReplace(cacheKey) {
+  return NEXT_STATUS_ROUTES.has(cachePathname(cacheKey));
 }
 
 class BrrrdLegacyCacheHandler {
@@ -863,7 +861,7 @@ class BrrrdLegacyCacheHandler {
         // Include disk fallbacks and page entries: path tags must not resurrect a
         // prerender after invalidation just because SQLite has no page row yet.
         const state = await nativeTagState(native, tagsForInvalidation(parsed, reconciled.tags, ctx));
-        const expiredAtMs = !hit && freshRenderCannotReplace(cacheKey, parsed)
+        const expiredAtMs = !hit && freshRenderCannotReplace(cacheKey)
           ? state.recordedExpiredAtMs : state.expiredAtMs;
         if (expiredAtMs > 0 && expiredAtMs <= nowMs()
           && entryLastModified(parsed) <= expiredAtMs) return null;
