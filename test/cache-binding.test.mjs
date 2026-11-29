@@ -33,7 +33,7 @@ test('native cache frames keep binary value separate from JSON metadata', async 
       assert.deepEqual(request.payload, payload);
       return Response.json(null);
     }
-    return reply({ tags: ['tag'], age_secs: 1, is_expired: false }, payload);
+    return reply({ tags: ['tag'], age_secs: 1 }, payload);
   } });
   await cache.set('key', payload, ['tag'], 30);
   const hit = await cache.get('key');

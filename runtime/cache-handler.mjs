@@ -385,7 +385,7 @@ class BrrrdCacheHandler {
         const order = publication.issueRead();
         const hit = await native.get(cacheKey);
         publication.hydrate(hit?.tag_states, order);
-        if (!hit || hit.is_expired) return undefined;
+        if (!hit) return undefined;
         const stored = decodeStoredEntry(hit.value, hit.tags || [], nowMs() - Math.floor((hit.age_secs || 0) * 1000));
         const state = await nativeTagState(native, [...stored.tags, ...(softTags || [])]);
         if (state.expiredAtMs <= nowMs() && state.expiredAtMs > stored.timestamp) return undefined;
@@ -575,10 +575,8 @@ export function createCacheBinding(binding) {
     set: (key, value, tags = [], ttl = 0) => call("set", key, { tags, ttl }, value),
     commitTag: (key, { stale = null, expired = null } = {}) => call("commit_tag", key, { stale, expired }),
     tagSnapshot: key => call("tag_snapshot", key),
-    tagState: key => call("tag_state", key),
-    tagExpiration: key => call("tag_expiration", key),
+    tagSnapshots: tags => call("tag_snapshots", undefined, { tags }),
     revalidatePath: key => call("revalidate_path", key),
-    pathExpiration: key => call("path_expiration", key),
   };
 }
 
@@ -594,14 +592,25 @@ export async function nativeCacheBinding(binding) {
   return createCacheBinding(env.BRRRD_CACHE);
 }
 
+// One native read for every tag of an entry: the ledger answers them together,
+// in request order, from one read point.
 export async function nativeTagState(cache, tags) {
   const publication = cacheTagPublication();
   const result = { staleAtMs: 0, expiredAtMs: 0 };
-  for (const tag of new Set(tags || [])) {
-    const order = publication.issueRead();
-    const state = await cache.tagSnapshot(tag);
-    if (state?.status !== 'committed') throw new Error(`cache tag snapshot ${state?.status || 'invalid'}`);
-    publication.hydrate([state], order);
+  const unique = [...new Set(tags || [])];
+  if (unique.length === 0) return result;
+  const order = publication.issueRead();
+  const snapshots = (await cache.tagSnapshots(unique))?.snapshots;
+  if (!Array.isArray(snapshots) || snapshots.length !== unique.length) {
+    throw new Error('cache tag snapshots invalid');
+  }
+  snapshots.forEach((state, index) => {
+    if (state?.status !== 'committed' || state.tag !== unique[index]) {
+      throw new Error(`cache tag snapshot ${state?.status || 'invalid'}`);
+    }
+  });
+  publication.hydrate(snapshots, order);
+  for (const tag of unique) {
     const published = publication.read(tag);
     result.staleAtMs = Math.max(result.staleAtMs, published.stale);
     result.expiredAtMs = Math.max(result.expiredAtMs, published.expired);

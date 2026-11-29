@@ -827,7 +827,6 @@ class BrrrdLegacyCacheHandler {
         const order = publication.issueRead();
         const hit = await native.get(cacheKey);
         publication.hydrate(hit?.tag_states, order);
-        if (hit?.is_expired) return null;
         let parsed;
         if (!hit) {
           parsed = readDiskAppPageEntry(this.serverDistDir, cacheKey, ctx);

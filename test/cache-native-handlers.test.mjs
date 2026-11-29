@@ -8,8 +8,10 @@ import { BrrrdCacheHandler } from '../runtime/cache-handler.mjs';
 import { BrrrdLegacyCacheHandler } from '../runtime/cache-handler-legacy.mjs';
 import { tagMutation } from '../runtime/cache-tags.mjs';
 
-// A codec/handler unit provider; this is not a native CacheState acceptance proof.
-function provider() {
+// A codec/handler unit provider; this is not a native cache acceptance proof.
+// `horizon` models the native ledger: every tag it has no record of reads as
+// hard-invalidated at the moment the ledger started (the Fleet process start).
+function provider(horizon = 0) {
   const entries = new Map(), tags = new Map(), operations = [];
   const binding = { async fetch(_url, init) {
     const body = init.body, length = new DataView(body.buffer, body.byteOffset, 4).getUint32(0, false);
@@ -24,13 +26,14 @@ function provider() {
       frame.set(metadata,4);frame.set(hit.value,4+metadata.length);return new Response(frame);
     }
     if(input.op === 'tag_snapshot')return Response.json(snapshot(input.key));
+    if(input.op === 'tag_snapshots')return Response.json({snapshots:input.tags.map(snapshot)});
     if(input.op === 'commit_tag') {
       const previous=snapshot(input.key), next={...previous,revision:String(BigInt(previous.revision)+1n)};
       for(const field of ['stale','expired'])if(input[field]!==null)next[field]=input[field];tags.set(input.key,next);return Response.json(next);
     }
     throw new Error(`unexpected operation ${input.op}`);
   }};
-  function snapshot(tag){return tags.get(tag)||{tag,status:'committed',epoch:null,revision:'0',stale:0,expired:0};}
+  function snapshot(tag){return tags.get(tag)||{tag,status:'committed',epoch:null,revision:'0',stale:horizon,expired:horizon};}
   return {binding,operations,entries,tags};
 }
 const fresh=()=>{globalThis.__brrrd_next_cache_tags_manifest=new Map();};
@@ -41,7 +44,7 @@ test('modern native handler preserves binary stream envelope through real framed
   await handler.set('binary',Promise.resolve(entry));
   assert.deepEqual(new Uint8Array(await new Response(entry.value).arrayBuffer()),bytes);
   const hit=await handler.get('binary',[]);assert.deepEqual(new Uint8Array(await new Response(hit.value).arrayBuffer()),bytes);
-  assert.deepEqual(hit.tags,['tag']);assert.ok(p.operations.some(v=>v.op==='tag_snapshot'));
+  assert.deepEqual(hit.tags,['tag']);assert.ok(p.operations.some(v=>v.op==='tag_snapshots'));
   assert.equal(await handler.get('missing',[]),undefined);
 });
 
@@ -50,7 +53,7 @@ test('legacy native handler keeps Next APP_PAGE Buffer and Map serialization',as
   const data={kind:'APP_PAGE',html:Buffer.from([0,255,128]),rscData:Buffer.from('rsc'),segmentData:new Map([['x',Buffer.from([1,2])]])};
   await handler.set('page',data,{tags:['page'],revalidate:0});const hit=await handler.get('page',{});
   assert.deepEqual(hit.value.html,data.html);assert.deepEqual(hit.value.rscData,data.rscData);assert.deepEqual(hit.value.segmentData,data.segmentData);
-  assert.deepEqual(p.operations.map(v=>v.op),['set','get','tag_snapshot']);
+  assert.deepEqual(p.operations.map(v=>v.op),['set','get','tag_snapshots']);
 });
 
 test('modern and legacy native mutations share authoritative publication and partial intent',async()=>{
@@ -80,7 +83,7 @@ function clock(){
 
 for(const status of [408,429,504]){
   test(`native ${status} degrades reads to a miss, writes to not stored and expiration to get-checked; invalidation keeps its error`,async()=>{
-    fresh();const p=provider(),refused=new Set(['get','set','tag_snapshot','commit_tag']);
+    fresh();const p=provider(),refused=new Set(['get','set','tag_snapshot','tag_snapshots','commit_tag']);
     const binding={async fetch(url,init){
       const body=init.body,length=new DataView(body.buffer,body.byteOffset,4).getUint32(0,false);
       const input=JSON.parse(new TextDecoder().decode(body.subarray(4,4+length)));
@@ -172,4 +175,48 @@ test('native get reads backend authority while another request has an unresolved
   assert.equal(await new Response(hit.value).text(),'old');
   release(entry('new'));await pending;
   assert.equal(await new Response((await reader.get('pending-native',[])).value).text(),'new');
+});
+
+test('one native read answers every tag of an entry, in order, deduplicated',async()=>{
+  fresh();const p=provider(),handler=new BrrrdCacheHandler(p.binding);
+  await handler.updateTags(['b'],undefined);const expired=p.tags.get('b').expired;
+  const reads=p.operations.length;
+  const tags=['_N_T_/layout','_N_T_/page','_N_T_/x','a','b','a','_N_T_/layout'];
+  assert.equal(await handler.getExpiration(tags),expired);
+  const batch=p.operations.slice(reads);
+  // Was one tag_snapshot per tag (6-8 per warm page); without the batch this is 5 operations.
+  assert.deepEqual(batch.map(v=>v.op),['tag_snapshots']);
+  assert.deepEqual(batch[0].tags,['_N_T_/layout','_N_T_/page','_N_T_/x','a','b']);
+  // A reply that does not answer the asked tags in order is never trusted.
+  const shuffled={async fetch(url,init){
+    const response=await p.binding.fetch(url,init);
+    const value=await response.json();
+    if(value?.snapshots)value.snapshots.reverse();
+    return Response.json(value);
+  }};
+  fresh();
+  await assert.rejects(new BrrrdCacheHandler(shuffled).getExpiration(['a','b']),/snapshot/);
+});
+
+test('after a restart a build-time prerender older than the ledger renders fresh; newer builds are trusted',async t=>{
+  // The native ledger lost what happened before the process started, so it
+  // reports every unknown tag as invalidated at its start. A revalidatePath
+  // before the restart can no longer be seen, so the older prerender must not
+  // be served; a build made after the start has nothing to distrust.
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'brrrd-native-restart-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.mkdirSync(path.join(root,'app'));
+  fs.writeFileSync(path.join(root,'app/page.html'),'build-time');fs.writeFileSync(path.join(root,'app/page.rsc'),Buffer.from('flight'));
+  fs.writeFileSync(path.join(root,'app/page.meta'),JSON.stringify({headers:{'x-next-cache-tags':'_N_T_/page'}}));
+  const started=Date.now()-1000;
+  const sidecar=at=>fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'restart',lastModified:{'app/page.html':at}}));
+  sidecar(started-60000);
+  fresh();let p=provider(started),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  assert.equal(await handler.get('/page',{kind:'APP_PAGE'}),null,'prerender older than the restart');
+  // The fresh render is stored after the start and served from then on.
+  await handler.set('/page',{kind:'APP_PAGE',html:'fresh',rscData:Buffer.from('flight'),headers:{'x-next-cache-tags':'_N_T_/page'}},{revalidate:0});
+  assert.equal((await handler.get('/page',{kind:'APP_PAGE'})).value.html,'fresh');
+  // A build made after the process started is served as built.
+  sidecar(started+500);
+  fresh();p=provider(started);handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  assert.equal((await handler.get('/page',{kind:'APP_PAGE'})).value.html.toString(),'build-time');
 });
