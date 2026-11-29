@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { NextConfigComplete } from "next/dist/server/config-shared.js";
+import { applyPostponedStateLimit } from "./postponed-state-limit.js";
 
 const require = createRequire(import.meta.url);
 const SUPPORT_DIR = path.join("node_modules", ".cache", "@brrrd", "adapter");
@@ -119,6 +120,7 @@ export function modifyConfig(
   if (!config.cacheHandler) {
     config.cacheHandler = legacyCacheHandler;
   }
+  applyPostponedStateLimit(config, projectDir);
 
   // Do not set output: 'standalone'.
   // The Adapter API provides per-route output (filePath + assets), so standalone is not needed.
