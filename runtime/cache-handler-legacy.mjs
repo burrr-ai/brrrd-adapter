@@ -793,6 +793,10 @@ async function writeBuildDiskEntry(cacheFs, pathModule, serverDistDir, cacheKey,
   }
 }
 
+// Kinds whose tag expiry Next's IncrementalCache itself turns into a blocking
+// fresh render (areTagsExpired on the entry's x-next-cache-tags).
+const EXPIRES_IN_NEXT = new Set(['APP_PAGE', 'APP_ROUTE']);
+
 // Next's internal status routes (UNDERSCORE_NOT_FOUND_ROUTE, UNDERSCORE_GLOBAL_ERROR_ROUTE).
 const NEXT_STATUS_ROUTES = new Set(['/_not-found', '/_global-error']);
 
@@ -847,8 +851,14 @@ class BrrrdLegacyCacheHandler {
             new TextEncoder().encode(JSON.stringify(parsed, encodeReplacer)), reconciled.tags, parsed.value?.revalidate || 0));
         }
         // Include disk fallbacks and page entries: path tags must not resurrect a
-        // prerender after invalidation just because SQLite has no page row yet.
+        // prerender after invalidation just because the native cache has no page
+        // row yet. The read also publishes the tag states into Next's manifest.
         const state = await nativeTagState(native, tagsForInvalidation(parsed, reconciled.tags, ctx));
+        // A page or route entry goes back to Next, which judges its tags in that
+        // manifest: expired is isStale -1, a fresh render before answering with
+        // the entry as the previous one (a PPR shell needs it; a miss leaves the
+        // render nothing to resume from). Other kinds are judged here.
+        if (EXPIRES_IN_NEXT.has(parsed.value?.kind)) return parsed;
         if (state.expiredAtMs > 0 && state.expiredAtMs <= nowMs()
           && entryLastModified(parsed) <= state.expiredAtMs) return null;
         return parsed;
