@@ -32,8 +32,8 @@ another request or an earlier prerender, is not added to a later render's signal
 Dynamic SSR/API code still awaits that Promise. Cache Components warming and PPR
 may produce fewer static results or fail static validation in this case.
 
-CI installs **Next.js and @next/routing ^16.4.6**; the official deploy
-harness resolves the latest matching Next.js tag at run time. Prerender bodies and public RSC
+CI tests the locked Next.js and @next/routing 16.4.6 fixtures. The official
+deploy harness resolves its configured Next.js range to a release tag. Prerender bodies and public RSC
 URLs use the Adapter API metadata, including Next 16.4's owner-scoped
 `server/route-cache` storage.
 
@@ -43,8 +43,7 @@ artifacts remain available.
 
 ## Architecture direction
 
-This adapter is the source of truth for `@brrrd/adapter`; the historical
-`packages/adapter` inside the brrrd runtime repo is not used.
+This repository publishes `@brrrd/adapter`.
 
 The adapter should behave as a **Next build-output compiler**, not as a pile of
 case-specific `.next` copy rules. Its build pipeline is expected to normalize
@@ -61,9 +60,8 @@ NextBuildModel
 
 `ctx.routing` and `ctx.outputs` are the primary source of truth. Raw `.next`
 manifests may be read only through a supplementary layer for validation or gaps
-not exposed by the Adapter API. Because brrrd is currently internally opened,
-manifest/runtime backward compatibility is not a goal; prefer the clean final
-contract over bridge layers.
+not exposed by the Adapter API. Changes to the manifest and execution ABI must
+be verified against the matching native runtime.
 
 Routing regexes come from the `sourceRegex` field on each `ctx.routing` phase
 entry (`beforeFiles[]`, `afterFiles[]`, `dynamicRoutes[]`, etc.) whenever Next
@@ -127,10 +125,11 @@ files are preserved. JavaScript chunks remain at both runtime locations required
 by Next and the app bundle.
 
 During `modifyConfig`, the adapter materializes its cache handler support files
-under `node_modules/.cache/@brrrd/adapter/` inside the app project and points
-Next at those project-local paths. This keeps webpack, Turbopack, and file-linked
-adapter checkouts on the same contract: Next sees cache handlers as app-local
-build artifacts, while the adapter still owns their source.
+under `node_modules/.cache/@brrrd/adapter/` inside the app project. Both bundlers
+use the adapter's IncrementalCache during the build. Webpack uses the adapter's
+`cacheHandlers.default` for Cache Components, and Turbopack uses Next's
+default build cache because injecting this option breaks its Edge template.
+Both bundles install the adapter's workerd handlers when serving.
 
 ### Conventions for apps on the platform
 
@@ -140,9 +139,9 @@ build artifacts, while the adapter still owns their source.
 - **No native `.node` addons** in the served request path. `next/og` image
   routes are handled through Next's WASM fallback path, so they do not need
   `export const runtime = "edge"` just to avoid optional `sharp` traces.
-- **Image config**: the adapter preserves Next's image rendering config instead
-  of forcing `images.unoptimized`. Apps may still opt into `unoptimized`
-  deliberately, but the compiler should not silently downgrade `<Image>` HTML.
+- **Image config**: the adapter preserves Next's image rendering config. Use
+  `images.unoptimized` or a custom loader for assets that would go through
+  `/_next/image`, which returns 501 in the native runtime.
 - **Middleware matcher**: standard Next matcher regexes, including common
   negative-lookahead patterns such as `/((?!api|...).*)`, are supported by the
   brrrd runtime.
@@ -181,8 +180,8 @@ official adapter harness:
 The manual workflow runs the official deploy suite against `brrrd <dist/brrrd>`.
 It defaults to shard `1/64` and accepts `webpack`, `turbopack`, or `next-default`.
 Local runs require the native CLI path via `--brrrd-bin` or `BRRRD_BIN`.
-When calling the deploy script directly, also set `ADAPTER_DIR` to this checkout.
-Current official-suite coverage is tracked in `docs/next-official-harness-matrix.md`.
+Build the adapter with `pnpm build` before running the local harness.
+See the [official harness runbook](docs/next-official-harness-matrix.md).
 
 For a workflow run, supply the brrrd producer's full protected-main commit SHA,
 native Actions artifact ID, and archive digest. The workflow verifies producer
@@ -192,7 +191,7 @@ provenance and bundle checksums before staging the Linux ARM64 CLI. It needs
 
 ## Native cache request lifetime
 
-The native bundle registers complete modern and legacy cache operations with
+The native bundle registers complete operations for both Next cache interfaces with
 `cloudflare:workers.waitUntil`, including producer serialization and RPC body
 consumption after the foreground response. Its live module exports and Next
 registry share one owned handler. Native reads never await another request's
@@ -209,7 +208,7 @@ An owner ending **before native submission** leaves no submitted write or
 invalidation. After submission, accepted backend work drains independently and
 may commit after that owner's CPU-limit response; subsequent requests must still
 make progress without awaiting the terminated owner's promise. This is not a
-rollback or exactly-once contract. A legacy SET HTTP 200 is not an unconditional
+rollback or exactly-once contract. An IncrementalCache SET HTTP 200 is not an unconditional
 durable-commit acknowledgement because the current backend trait can log and
 consume a write error; healthy commit/read observations and unknown outcomes
 remain distinct.

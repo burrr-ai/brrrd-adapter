@@ -7,7 +7,7 @@ import {
   runCompatibilityAfterBundle,
 } from "./compatibility/index.js";
 import { nextServerDefineEnv } from "./next-config.js";
-import { materializeSupportFile } from "./config.js";
+import { materializeCacheSupport } from "./config.js";
 import {
   createRuntimeDependencyPlugin,
   runtimeDependencyExternals,
@@ -90,8 +90,9 @@ export async function bundleAppHandler(
   const nextCacheHandlersModule = resolveModulePath("next/dist/server/use-cache/handlers", ctx);
   const nextTagsManifestModule = resolveModulePath("next/dist/server/lib/incremental-cache/tags-manifest.external", ctx);
   // Keep one runtime module identity for publication across dispatcher and lazy Next imports.
-  const cacheModule = materializeSupportFile(path.join(ctx.outDir, "runtime"), "cache-handler");
-  const legacyModule = materializeSupportFile(path.join(ctx.outDir, "runtime"), "cache-handler-legacy");
+  const cacheSupport = materializeCacheSupport(path.join(ctx.outDir, "runtime"));
+  const cacheModule = path.join(cacheSupport, "cache-handler.mjs");
+  const legacyModule = path.join(cacheSupport, "cache-handler-legacy.mjs");
   const brrrdCacheHandlerModule = "./" + path.relative(path.dirname(outfile), cacheModule).split(path.sep).join("/");
   const brrrdLegacyCacheHandlerModule = "./" + path.relative(path.dirname(outfile), legacyModule).split(path.sep).join("/");
 

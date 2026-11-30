@@ -16,7 +16,7 @@ const scriptPath = fileURLToPath(import.meta.url);
 const adapterDir = path.resolve(path.dirname(scriptPath), "..");
 const defaultArtifactsRoot = path.join(path.dirname(adapterDir), ".brrrd-local-harness");
 const localHarnessScript = path.join(adapterDir, "scripts", "local-harness.mjs");
-const defaultLedgerFile = path.join(adapterDir, "docs", "next-harness-failure-ledger.jsonl");
+export const defaultLedgerFile = path.join(adapterDir, "docs", "next-harness-failure-ledger.jsonl");
 
 function usage() {
   return `Usage:
@@ -39,7 +39,7 @@ Options:
   --list-parallel <n>    Fixture-list discovery concurrency for --expand-fixtures. Default: --parallel.
   --list-timeout-ms <ms> Per-group fixture discovery timeout. Default: 300000.
   --slow-ms <ms>         Mark targets slower than this as slow. Default: 600000.
-  --next-dir <path>      Next.js checkout path, forwarded to local-harness.
+  --next-dir <path>      Required Next.js checkout path (or set NEXT_DIR).
   --brrrd-bin <path>     Required native brrrd CLI path (or set BRRRD_BIN).
   --node-version <ver>   Node version for Next tests, forwarded to local-harness.
   --artifacts-dir <dir>  Artifact root. Default: ../.brrrd-local-harness.
@@ -89,10 +89,10 @@ export function parseArgs(argv, env = process.env) {
     listParallel: env.BRRRD_HARVEST_LIST_PARALLEL || null,
     listTimeoutMs: env.BRRRD_HARVEST_LIST_TIMEOUT_MS || "300000",
     slowMs: env.BRRRD_HARVEST_SLOW_MS || "600000",
-    nextDir: env.NEXT_DIR || env.NEXTJS_DIR || null,
+    nextDir: env.NEXT_DIR || null,
     brrrdBin: env.BRRRD_BIN || null,
     nodeVersion: env.BRRRD_HARNESS_NODE_VERSION || env.BRRRD_LOCAL_HARNESS_NODE_VERSION || null,
-    artifactsDir: env.BRRRD_HARNESS_ARTIFACTS_DIR || env.BRRD_HARNESS_ARTIFACTS_DIR || null,
+    artifactsDir: env.BRRRD_HARNESS_ARTIFACTS_DIR || null,
     ledgerFile: env.BRRRD_HARVEST_LEDGER_FILE || defaultLedgerFile,
     updateLedger: env.BRRRD_HARVEST_LEDGER === "0" ? false : true,
     name: "harvest",
@@ -241,7 +241,7 @@ export function parseArgs(argv, env = process.env) {
   return options;
 }
 
-function ledgerStateFileFor(ledgerFile) {
+export function ledgerStateFileFor(ledgerFile) {
   if (ledgerFile.endsWith(".jsonl")) return ledgerFile.replace(/\.jsonl$/, ".state.json");
   return `${ledgerFile}.state.json`;
 }
@@ -909,7 +909,6 @@ export async function listGroupFixtures({ options, bundler, group, harvestDir })
   fs.mkdirSync(listDir, { recursive: true });
   const env = harnessEnv({
     options: { ...options, bundler },
-    nextDir,
     brrrdBin,
     artifactsDir: listDir,
   });
@@ -1043,7 +1042,7 @@ function runTarget(target, options, harvestDir) {
     if (target.kind !== "fixture") {
       args.push("--concurrency", String(options.concurrency));
     }
-    if (options.nextDir) args.push("--next-dir", options.nextDir);
+    args.push("--next-dir", options.nextDir);
     args.push("--brrrd-bin", options.brrrdBin);
     if (options.nodeVersion) args.push("--node-version", options.nodeVersion);
     if (options.captureContext) args.push("--capture-context");
@@ -1329,7 +1328,7 @@ function signalExitCode(signal) {
 }
 
 export async function runHarvest(options) {
-  options = { ...options, brrrdBin: resolveExecutable(options) };
+  options = { ...options, brrrdBin: resolveExecutable(options), nextDir: resolveNextDir(options) };
   const root = path.resolve(options.artifactsDir || defaultArtifactsRoot);
   const harvestDir = path.join(root, `${timestamp()}-${sanitizeLabel(options.name)}`);
   if (!options.dryRun || options.expandFixtures) {

@@ -1,14 +1,10 @@
 #!/usr/bin/env node
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
-import { createSummary, updateFailureLedger } from "./harness-harvest.mjs";
+import { createSummary, defaultLedgerFile, ledgerStateFileFor, updateFailureLedger } from "./harness-harvest.mjs";
 import { resolveNextDir } from "./local-harness.mjs";
-
-const scriptPath = fileURLToPath(import.meta.url);
-const adapterDir = path.resolve(path.dirname(scriptPath), "..");
-const defaultLedgerFile = path.join(adapterDir, "docs", "next-harness-failure-ledger.jsonl");
 
 function usage() {
   return `Usage:
@@ -90,11 +86,6 @@ function parseArgs(argv) {
     throw new Error("import-local-harness requires --result");
   }
   return options;
-}
-
-function ledgerStateFileFor(ledgerFile) {
-  if (ledgerFile.endsWith(".jsonl")) return ledgerFile.replace(/\.jsonl$/, ".state.json");
-  return `${ledgerFile}.state.json`;
 }
 
 function loadJson(file) {

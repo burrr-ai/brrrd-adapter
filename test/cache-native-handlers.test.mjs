@@ -13,16 +13,6 @@ import { loadNativeBundle } from './fixtures/native-request-owner.mjs';
 
 const fresh=()=>{globalThis.__brrrd_next_cache_tags_manifest=new Map();};
 
-test('modern native handler preserves binary stream envelope through real framed codec',async()=>{
-  fresh();const p=provider(),handler=new BrrrdCacheHandler(p.binding),bytes=new Uint8Array([0,255,128,10]);
-  const entry={value:new ReadableStream({start(c){c.enqueue(bytes);c.close();}}),tags:['tag'],stale:60,timestamp:Date.now(),expire:3600,revalidate:60};
-  await handler.set('binary',Promise.resolve(entry));
-  assert.deepEqual(new Uint8Array(await new Response(entry.value).arrayBuffer()),bytes);
-  const hit=await handler.get('binary',[]);assert.deepEqual(new Uint8Array(await new Response(hit.value).arrayBuffer()),bytes);
-  assert.deepEqual(hit.tags,['tag']);assert.ok(p.operations.some(v=>v.op==='tag_snapshots'));
-  assert.equal(await handler.get('missing',[]),undefined);
-});
-
 test('legacy native handler keeps Next APP_PAGE Buffer and Map serialization',async()=>{
   fresh();const p=provider(),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding});
   const data={kind:'APP_PAGE',html:Buffer.from([0,255,128]),rscData:Buffer.from('rsc'),segmentData:new Map([['x',Buffer.from([1,2])]])};

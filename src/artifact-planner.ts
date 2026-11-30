@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 
+import { cacheSupportFiles } from "./config.js";
 import type {
   ManifestSupplement,
   SupplementDynamicPrerenderRoute,
@@ -35,8 +36,6 @@ import {
 import { basePath } from "./next-config.js";
 
 import { CLIENT_DATA_SUFFIX } from "./compatibility/next-client-manifest.js";
-
-const require = createRequire(import.meta.url);
 
 const COMPRESS_EXTENSIONS = new Set([
   "js", "mjs", "css", "html", "json", "svg", "txt", "map", "xml", "wasm", "rsc",
@@ -889,13 +888,11 @@ function serverChunkGraphArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
 }
 
 function cacheHandlerArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
-  const sourceDir = path.dirname(require.resolve("@brrrd/adapter/cache-handler"));
-  return ["cache-handler", "cache-handler-legacy", "cache-tags"].map((variant) => {
-    const relative = `node_modules/.cache/@brrrd/adapter/${variant}.mjs`;
+  return cacheSupportFiles.map(({ name, source, relative }) => {
     return artifactItem(model, {
-      id: `cache-support:${variant}`,
+      id: `cache-support:${name}`,
       kind: "compatibility",
-      sourceAbsPath: path.join(sourceDir, `${variant}.mjs`),
+      sourceAbsPath: source,
       packagePath: `runtime/${relative}`,
       mountPath: relative,
       required: true,

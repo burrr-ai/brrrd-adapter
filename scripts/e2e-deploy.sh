@@ -17,37 +17,12 @@ die() {
   exit 1
 }
 
-persist_diagnostics() {
-  if [[ -z "${GITHUB_WORKSPACE:-}" ]]; then
-    return 0
-  fi
-
-  local digest
-  digest="$(
-    node --input-type=module -e '
-      import crypto from "node:crypto";
-      console.log(crypto.createHash("sha1").update(process.cwd()).digest("hex"));
-    ' 2>/dev/null || printf unknown
-  )"
-  local dest="$GITHUB_WORKSPACE/harness-diagnostics/deploy-failed/$digest"
-  mkdir -p "$dest"
-  printf '%s\n' "$PWD" > "$dest/source.txt"
-
-  for file in "$BUILD_LOG" "$SERVER_LOG" "$DEPLOYMENT_FILE"; do
-    if [[ -f "$file" ]]; then
-      local safe_file="$file"
-      safe_file="${safe_file#.}"
-      safe_file="${safe_file//\/./\/}"
-      mkdir -p "$dest/$(dirname "$safe_file")"
-      cp "$file" "$dest/$safe_file"
-    fi
-  done
-}
+source "$(dirname "${BASH_SOURCE[0]}")/harness-diagnostics.sh"
 
 cleanup_on_error() {
   local status=$?
   if [[ "$status" -ne 0 ]]; then
-    persist_diagnostics || true
+    persist_diagnostics deploy-failed || true
     if [[ -n "${PID:-}" ]] && kill -0 "$PID" 2>/dev/null; then
       kill "$PID" 2>/dev/null || true
     fi
@@ -176,7 +151,10 @@ EOF
 start_brrrd() {
   local rust_log="${BRRRD_RUST_LOG:-${RUST_LOG:-info}}"
   local env_args=("RUST_LOG=$rust_log")
-  local command=("$BRRRD_BIN" "$PACKAGE_DIR" --listen "127.0.0.1:$PORT")
+  local command=(
+    "$BRRRD_BIN" "$PACKAGE_DIR" --listen "127.0.0.1:$PORT"
+    --cache-dir "$HARNESS_DIR/cache" --artifact-cache-dir "$HARNESS_DIR/artifact-cache"
+  )
   if [[ -n "${BRRRD_ARGS:-}" ]]; then
     # shellcheck disable=SC2206
     local brrrd_args=(${BRRRD_ARGS})
@@ -222,22 +200,6 @@ write_package_dependency() {
   '
 }
 
-resolve_installed_adapter() {
-  node --input-type=module -e '
-    import { createRequire } from "node:module";
-    const require = createRequire(`${process.cwd()}/package.json`);
-    console.log(require.resolve("@brrrd/adapter"));
-  '
-}
-
-resolve_adapter_entry() {
-  if [[ -f "$ADAPTER_DIR/dist/index.js" ]]; then
-    printf '%s\n' "$ADAPTER_DIR/dist/index.js"
-    return
-  fi
-  resolve_installed_adapter
-}
-
 wait_until_ready() {
   local url="$1"
   local pid="$2"
@@ -251,8 +213,8 @@ wait_until_ready() {
       tail -200 "$SERVER_LOG" >&2 || true
       return 1
     fi
-    code="$(curl -sS -o /dev/null -w '%{http_code}' "$url/" 2>/dev/null || true)"
-    if [[ -n "$code" && "$code" != "000" ]]; then
+    code="$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' "$url/_brrrd/readyz" 2>/dev/null || true)"
+    if [[ "$code" == "200" ]]; then
       return 0
     fi
     sleep "$delay"
@@ -277,28 +239,13 @@ ADAPTER_DIR="${ADAPTER_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 ADAPTER_DIR="$(cd "$ADAPTER_DIR" && pwd)"
 export ADAPTER_DIR
 
-if [[ ! -f "$ADAPTER_DIR/dist/index.js" ]]; then
-  ADAPTER_PM="${ADAPTER_PM:-npm}"
-  case "$ADAPTER_PM" in
-    npm)
-      run_logged "install local adapter dependencies" npm --prefix "$ADAPTER_DIR" install
-      run_logged "compile local adapter" npm --prefix "$ADAPTER_DIR" run build
-      ;;
-    pnpm)
-      run_logged "install local adapter dependencies" pnpm --dir "$ADAPTER_DIR" install --frozen-lockfile
-      run_logged "compile local adapter" pnpm --dir "$ADAPTER_DIR" build
-      ;;
-    *)
-      die "unsupported ADAPTER_PM: $ADAPTER_PM"
-      ;;
-  esac
-fi
+[[ -f "$ADAPTER_DIR/dist/index.js" ]] || die "Build the adapter first with pnpm build in $ADAPTER_DIR"
 
 PM="${PACKAGE_MANAGER:-$(detect_package_manager)}"
 write_package_dependency
 pm_install
 
-NEXT_ADAPTER_PATH="${NEXT_ADAPTER_PATH:-$(resolve_adapter_entry)}"
+NEXT_ADAPTER_PATH="${NEXT_ADAPTER_PATH:-$ADAPTER_DIR/dist/index.js}"
 export NEXT_ADAPTER_PATH
 export NEXT_TELEMETRY_DISABLED="${NEXT_TELEMETRY_DISABLED:-1}"
 export NEXT_PRIVATE_TEST_MODE="${NEXT_PRIVATE_TEST_MODE:-e2e}"

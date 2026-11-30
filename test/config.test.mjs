@@ -4,10 +4,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { detectBuildBundler, modifyConfig } from "../dist/config.js";
+import { modifyConfig } from "../dist/config.js";
 import { nextServerDefineEnv, nextServerRuntimeEnv } from "../dist/next-config.js";
 
-function testContext(nextVersion = "16.3.0-canary.59") {
+function testContext(nextVersion = "16.4.6") {
   return {
     phase: "phase-production-build",
     nextVersion,
@@ -230,11 +230,6 @@ test("modifyConfig treats unqualified Next 16 builds as Turbopack by default", (
     },
     () =>
       withArgv(["node", "next", "build"], () => {
-        assert.equal(
-          detectBuildBundler({ nextVersion: "16.3.0-canary.59" }),
-          "turbopack",
-        );
-
         const ctx = testContext();
         const out = modifyConfig({}, ctx);
 
@@ -257,11 +252,6 @@ test("modifyConfig honors explicit webpack CLI builds on Next 16", () => {
     },
     () =>
       withArgv(["node", "next", "build", "--webpack"], () => {
-        assert.equal(
-          detectBuildBundler({ nextVersion: "16.3.0-canary.59" }),
-          "webpack",
-        );
-
         const ctx = testContext();
         const out = modifyConfig({}, ctx);
 

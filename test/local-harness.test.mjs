@@ -13,6 +13,7 @@ import {
   removeGeneratedResultFiles,
   resolveExecutable,
   resolveNodeRunner,
+  runHarness,
 } from "../scripts/local-harness.mjs";
 
 function tempDir(name) {
@@ -76,6 +77,30 @@ test("local harness requires an explicit native CLI path and rejects directories
   assert.throws(() => resolveExecutable(parseArgs(["group"], { BRRD_BIN: bin })), /set BRRRD_BIN/);
   assert.throws(() => resolveExecutable({ brrrdBin: dir }), /not a file/);
   assert.equal(resolveExecutable(parseArgs(["group"], { BRRRD_BIN: bin })), bin);
+});
+
+test("dry run keeps Next results and omits inherited app environment", async (t) => {
+  const nextDir = fakeNextCheckout();
+  const artifactsDir = tempDir("brrrd-dry-run-");
+  for (const dir of [nextDir, artifactsDir]) {
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  }
+  const results = path.join(nextDir, "test", "fixture.results.json");
+  fs.writeFileSync(results, "{}");
+  const saved = process.env.BRRRD_ENV_TEST_VALUE;
+  process.env.BRRRD_ENV_TEST_VALUE = "app-env-fixture";
+  t.after(() => {
+    if (saved === undefined) delete process.env.BRRRD_ENV_TEST_VALUE;
+    else process.env.BRRRD_ENV_TEST_VALUE = saved;
+  });
+  const printed = t.mock.method(console, "log", () => {});
+  const options = parseArgs([
+    "group", "--next-dir", nextDir, "--artifacts-dir", artifactsDir,
+    "--brrrd-bin", process.execPath, "--dry-run", "--clean-results",
+  ], {});
+  assert.equal(await runHarness(options), 0);
+  assert.equal(fs.readFileSync(results, "utf8"), "{}");
+  assert.equal(JSON.parse(printed.mock.calls[0].arguments[0]).env.BRRRD_ENV_TEST_VALUE, undefined);
 });
 
 test("parseArgs enables explicit result cleanup for serial harness runs", () => {

@@ -3,3 +3,4 @@
 .npmrc
 .env
 .env.*
+/target/

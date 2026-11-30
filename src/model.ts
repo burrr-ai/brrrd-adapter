@@ -141,11 +141,6 @@ export type NextBuildModel = {
   };
 };
 
-function isInsideDir(filePath: string, dir: string): boolean {
-  const rel = path.relative(dir, filePath);
-  return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel);
-}
-
 export function normalizeIndexUrlPath(pathname: string): string {
   if (pathname === "/index") return "/";
   if (pathname.endsWith("/index")) return pathname.slice(0, -"/index".length) || "/";
