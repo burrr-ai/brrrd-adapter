@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createCacheBinding } from '../runtime/cache-handler.mjs';
+import { createCacheBinding } from '../runtime/use-cache-handler.mjs';
 
 function input(init) {
   assert.equal(init.method, 'POST');

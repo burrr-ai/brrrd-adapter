@@ -948,7 +948,7 @@ module.exports = {
 
 });
 
-test('dispatcher selects one owned modern writer and an owned canonical legacy subclass', async () => {
+test('dispatcher selects one owned use cache writer and an owned canonical IncrementalCache subclass', async () => {
   const root = tempDir('dispatcher-cache-writer');
   const route = path.join(root, 'route.mjs');
   fs.writeFileSync(route, "export function handler(_req,res){res.end('ok');}\n");
@@ -957,20 +957,20 @@ test('dispatcher selects one owned modern writer and an owned canonical legacy s
   const {default:dispatch} = await loadNativeBundle(pathToFileURL(file));
   await dispatch('route', {headers:{host:'example.test'}}, res());
   const runtime = path.join(outDir,'runtime/node_modules/.cache/@brrrd/adapter');
-  const modernModule = await loadNativeBundle(pathToFileURL(path.join(runtime,'cache-handler.mjs')));
-  const legacyModule = await loadNativeBundle(pathToFileURL(path.join(runtime,'cache-handler-legacy.mjs')));
-  const modern = modernModule.default;
-  const legacy = legacyModule.default;
+  const useCacheModule = await loadNativeBundle(pathToFileURL(path.join(runtime,'cache-handler.mjs')));
+  const incrementalCacheModule = await loadNativeBundle(pathToFileURL(path.join(runtime,'cache-handler-legacy.mjs')));
+  const useCache = useCacheModule.default;
+  const incrementalCache = incrementalCacheModule.default;
   const entries = globalThis[Symbol.for('@next/cache-handlers-map')];
   assert.deepEqual([...entries.keys()].sort(), ['default','remote']);
   const writer=entries.get('default');
-  assert.equal(writer,modern,'lazy imports must see the same owned publication');
+  assert.equal(writer,useCache,'lazy imports must see the same owned publication');
   assert.equal(entries.get('remote'),writer);
   assert.deepEqual([...globalThis[Symbol.for('@next/cache-handlers-set')]], [writer]);
-  const OwnedLegacy=globalThis[Symbol.for('@next/cache-handlers')].FetchCache;
-  assert.equal(OwnedLegacy,legacy,'lazy legacy imports must see the owned class');
-  assert.equal(Object.getPrototypeOf(OwnedLegacy.prototype),legacyModule.BrrrdLegacyCacheHandler.prototype);
-  const work=Promise.resolve('owned');modernModule.BrrrdCacheHandler.prototype.get=()=>work;
+  const OwnedIncrementalCache=globalThis[Symbol.for('@next/cache-handlers')].FetchCache;
+  assert.equal(OwnedIncrementalCache,incrementalCache,'lazy IncrementalCache imports must see the owned class');
+  assert.equal(Object.getPrototypeOf(OwnedIncrementalCache.prototype),incrementalCacheModule.BrrrdIncrementalCacheHandler.prototype);
+  const work=Promise.resolve('owned');useCacheModule.BrrrdUseCacheHandler.prototype.get=()=>work;
   assert.equal(runNativeRequest({},()=>writer.get('key')),work);
   assert.equal(registeredWork.at(-1),work);
 });

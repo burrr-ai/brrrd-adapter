@@ -3,7 +3,12 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 
-import { cacheSupportFiles } from "./config.js";
+import {
+  cacheSupportFiles,
+  incrementalCacheArtifactContents,
+  incrementalCacheSupport,
+  useCacheSupport,
+} from "./config.js";
 import type {
   ManifestSupplement,
   SupplementDynamicPrerenderRoute,
@@ -423,13 +428,11 @@ function runtimeManifestArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
     let generatedContent: string | undefined;
     if (name === "required-server-files.json") {
       const deployed = JSON.parse(fs.readFileSync(sourceAbsPath, "utf8"));
-      const relative = "../node_modules/.cache/@brrrd/adapter/";
-      const absolute = "/bundle/runtime/node_modules/.cache/@brrrd/adapter/";
-      if (deployed.config?.cacheHandler === relative + "cache-handler-legacy.mjs") {
-        deployed.config.cacheHandler = absolute + "cache-handler-legacy.mjs";
+      if (deployed.config?.cacheHandler === `../${incrementalCacheSupport.relative}`) {
+        deployed.config.cacheHandler = `/bundle/runtime/${incrementalCacheSupport.relative}`;
       }
-      if (deployed.config?.cacheHandlers?.default === relative + "cache-handler.mjs") {
-        deployed.config.cacheHandlers.default = absolute + "cache-handler.mjs";
+      if (deployed.config?.cacheHandlers?.default === `../${useCacheSupport.relative}`) {
+        deployed.config.cacheHandlers.default = `/bundle/runtime/${useCacheSupport.relative}`;
       }
       generatedContent = JSON.stringify(deployed, null, 2) + "\n";
     }
@@ -888,13 +891,15 @@ function serverChunkGraphArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
 }
 
 function cacheHandlerArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
-  return cacheSupportFiles.map(({ name, source, relative }) => {
+  return cacheSupportFiles.map((file) => {
     return artifactItem(model, {
-      id: `cache-support:${name}`,
+      id: `cache-support:${file.name}`,
       kind: "compatibility",
-      sourceAbsPath: source,
-      packagePath: `runtime/${relative}`,
-      mountPath: relative,
+      ...(file === incrementalCacheSupport
+        ? { generatedContent: incrementalCacheArtifactContents() }
+        : { sourceAbsPath: file.source }),
+      packagePath: `runtime/${file.relative}`,
+      mountPath: file.relative,
       required: true,
       reason: "closed adapter cache module graph; canonical runtime path shared by appBundle and Next config",
     });

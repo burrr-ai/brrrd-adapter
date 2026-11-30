@@ -131,6 +131,12 @@ use the adapter's IncrementalCache during the build. Webpack uses the adapter's
 default build cache because injecting this option breaks its Edge template.
 Both bundles install the adapter's workerd handlers when serving.
 
+The source modules are `runtime/use-cache-handler.mjs` for `cacheHandlers`
+and `runtime/incremental-cache-handler.mjs` for `cacheHandler` (ISR, fetch
+caching, and `unstable_cache`). The `workerd-node-v1` artifact paths remain
+`cache-handler.mjs` and `cache-handler-legacy.mjs` because brrrd validates
+them. The earlier npm subpaths still resolve to the renamed modules.
+
 ### Conventions for apps on the platform
 
 - **Database**: use libSQL (Louhi), not a Cloudflare/Workers binding —

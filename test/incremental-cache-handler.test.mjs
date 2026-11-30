@@ -1,4 +1,4 @@
-// Regression: the legacy cache handler JSON round-trip must preserve Node
+// Regression: the IncrementalCache handler JSON round-trip must preserve Node
 // Buffers (and Maps). Next stores APP_PAGE `rscData` as a Buffer; a plain
 // JSON round-trip turned it into {type:"Buffer",data:[…]}, so serving the
 // static RSC failed with `pipeTo is not a function` (E180) because
@@ -10,7 +10,7 @@ import { test } from "node:test";
 import {
   decodeReviver,
   encodeReplacer,
-} from "@brrrd/adapter/cache-handler-legacy";
+} from "@brrrd/adapter/incremental-cache-handler";
 
 function roundTrip(value) {
   const text = JSON.stringify({ value }, encodeReplacer);

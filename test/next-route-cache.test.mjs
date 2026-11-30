@@ -12,7 +12,7 @@ const { createNextBuildModel } = await import('../dist/model.js')
 const { createManifestSupplement } = await import('../dist/manifest-supplement.js')
 const { createArtifactPlan, executeArtifactPlan } = await import('../dist/artifact-planner.js')
 const { compileRouteTable } = await import('../dist/routing-compiler.js')
-const { default: CacheHandler } = await import('../runtime/cache-handler-legacy.mjs')
+const { default: IncrementalCacheHandler } = await import('../runtime/incremental-cache-handler.mjs')
 const { getRouteCacheKey } = require('next/dist/server/lib/route-cache-key')
 const directories = []
 
@@ -84,14 +84,14 @@ test('prefers explicit paths and excludes RSC outputs without seeds', () => {
   ])
 })
 
-test('reads cold scoped HTML/RSC seeds and preserves legacy paths', async () => {
+test('reads cold scoped HTML/RSC seeds and preserves unscoped paths', async () => {
   const { serverDir } = fixture()
   const key = getRouteCacheKey('/about', { kind: 'APP_PAGE', sourceRoute: '/(site)/about/page' })
   seedPage(serverDir, key, '<html>about</html>')
   seedPage(join(serverDir, 'app'), '/legacy', '<html>legacy</html>')
   globalThis.__brrrd_next_cache_tags_manifest = new Map()
   const { binding: cacheBinding } = cacheBindingFixture()
-  const cache = new CacheHandler({ serverDistDir: serverDir, cacheBinding })
+  const cache = new IncrementalCacheHandler({ serverDistDir: serverDir, cacheBinding })
   const entry = await cache.get(key, { kind: 'APP_PAGE' })
   assert.equal(entry.value.html, '<html>about</html>')
   assert.deepEqual(entry.value.rscData, Buffer.from('0:["seed"]'))
@@ -108,7 +108,7 @@ test('preserves PPR segments and postponed state without full RSC for a shell', 
   write(join(serverDir, `${key}.segments/_tree.segment.rsc`), '0:["tree"]')
   globalThis.__brrrd_next_cache_tags_manifest = new Map()
   const { binding: cacheBinding } = cacheBindingFixture()
-  const entry = await new CacheHandler({ serverDistDir: serverDir, cacheBinding }).get(key, { kind: 'APP_PAGE', isRoutePPREnabled: true })
+  const entry = await new IncrementalCacheHandler({ serverDistDir: serverDir, cacheBinding }).get(key, { kind: 'APP_PAGE', isRoutePPREnabled: true })
   assert.equal(entry.value.postponed, 'resume-state')
   assert.equal(entry.value.rscData, undefined)
   assert.deepEqual(entry.value.segmentData, new Map([['/_tree', Buffer.from('0:["tree"]')]]))
@@ -121,7 +121,7 @@ test('isolates dynamic fallback seeds by source route owner', async () => {
   seedPage(join(serverDir, 'app'), '/[...slug]', '<html>legacy catch-all</html>')
   globalThis.__brrrd_next_cache_tags_manifest = new Map()
   const { binding: cacheBinding } = cacheBindingFixture()
-  const cache = new CacheHandler({ serverDistDir: serverDir, cacheBinding })
+  const cache = new IncrementalCacheHandler({ serverDistDir: serverDir, cacheBinding })
   assert.equal((await cache.get(getRouteCacheKey('/posts/123', owner), { kind: 'APP_PAGE' })).value.html, '<html>post shell</html>')
   assert.equal(await cache.get(getRouteCacheKey('/posts/123', { ...owner, sourceRoute: '/(other)/posts/[id]/page' }), { kind: 'APP_PAGE' }), null)
 })
@@ -159,7 +159,7 @@ for (const kind of ['APP_ROUTE', 'PAGES']) {
       write(join(serverDir, `${key}.json`), JSON.stringify({ pageProps: { cold: true } }))
     }
     const cacheFs = { ...fs, mkdir: filePath => fs.mkdir(filePath, { recursive: true }) }
-    const cache = new CacheHandler({ serverDistDir: serverDir, fs: cacheFs, flushToDisk: true })
+    const cache = new IncrementalCacheHandler({ serverDistDir: serverDir, fs: cacheFs, flushToDisk: true })
     const entry = await cache.get(key, { kind })
     assert.equal(entry.value.kind, kind)
     if (kind === 'APP_ROUTE') {
@@ -182,7 +182,7 @@ test('reads and writes scoped disk seeds outside brrrd', async () => {
   const key = getRouteCacheKey('/disk', { kind: 'APP_PAGE', sourceRoute: serverDir })
   seedPage(serverDir, key, '<html>cold disk</html>')
   const cacheFs = { ...fs, mkdir: filePath => fs.mkdir(filePath, { recursive: true }) }
-  const cache = new CacheHandler({ serverDistDir: serverDir, fs: cacheFs, flushToDisk: true })
+  const cache = new IncrementalCacheHandler({ serverDistDir: serverDir, fs: cacheFs, flushToDisk: true })
   assert.equal((await cache.get(key, { kind: 'APP_PAGE' })).value.html, '<html>cold disk</html>')
   await cache.set(key, { kind: 'APP_PAGE', html: '<html>updated</html>', rscData: Buffer.from('0:["updated"]'), headers: {}, status: 200 }, {})
   assert.equal(readFileSync(join(serverDir, `${key}.html`), 'utf8'), '<html>updated</html>')

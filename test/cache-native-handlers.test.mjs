@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { BrrrdCacheHandler } from '../runtime/cache-handler.mjs';
-import { BrrrdLegacyCacheHandler } from '../runtime/cache-handler-legacy.mjs';
+import { BrrrdUseCacheHandler } from '../runtime/use-cache-handler.mjs';
+import { BrrrdIncrementalCacheHandler } from '../runtime/incremental-cache-handler.mjs';
 import { tagMutation } from '../runtime/cache-tags.mjs';
 
 import { cacheBindingFixture as provider } from './fixtures/cache-binding.mjs';
@@ -13,39 +13,39 @@ import { loadNativeBundle } from './fixtures/native-request-owner.mjs';
 
 const fresh=()=>{globalThis.__brrrd_next_cache_tags_manifest=new Map();};
 
-test('legacy native handler keeps Next APP_PAGE Buffer and Map serialization',async()=>{
-  fresh();const p=provider(),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding});
+test('IncrementalCache native handler keeps Next APP_PAGE Buffer and Map serialization',async()=>{
+  fresh();const p=provider(),handler=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding});
   const data={kind:'APP_PAGE',html:Buffer.from([0,255,128]),rscData:Buffer.from('rsc'),segmentData:new Map([['x',Buffer.from([1,2])]])};
   await handler.set('page',data,{tags:['page'],revalidate:0});const hit=await handler.get('page',{});
   assert.deepEqual(hit.value.html,data.html);assert.deepEqual(hit.value.rscData,data.rscData);assert.deepEqual(hit.value.segmentData,data.segmentData);
   assert.deepEqual(p.operations.map(v=>v.op),['set','get','tag_snapshots']);
 });
 
-test('modern and legacy native mutations share authoritative publication and partial intent',async()=>{
-  fresh();const p=provider(),modern=new BrrrdCacheHandler(p.binding),legacy=new BrrrdLegacyCacheHandler({cacheBinding:p.binding});
-  await modern.updateTags(['tag'],{expire:60});const future=p.tags.get('tag').expired;
-  await legacy.revalidateTag('tag',{});assert.equal(p.tags.get('tag').expired,future);
+test('use cache and IncrementalCache native mutations share authoritative publication and partial intent',async()=>{
+  fresh();const p=provider(),useCache=new BrrrdUseCacheHandler(p.binding),incrementalCache=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding});
+  await useCache.updateTags(['tag'],{expire:60});const future=p.tags.get('tag').expired;
+  await incrementalCache.revalidateTag('tag',{});assert.equal(p.tags.get('tag').expired,future);
   assert.equal(p.operations.at(-1).expired,null);assert.equal(p.tags.get('tag').revision,'2');
-  await legacy.revalidateTag('tag',{expire:0});assert.ok(p.tags.get('tag').expired<future);
+  await incrementalCache.revalidateTag('tag',{expire:0});assert.ok(p.tags.get('tag').expired<future);
   assert.deepEqual(globalThis.__brrrd_next_cache_tags_manifest.get('tag'),{stale:p.tags.get('tag').stale,expired:p.tags.get('tag').expired});
 });
 
 test('native capability failure is propagated without build-time memory fallback',async()=>{
   fresh();const broken={async fetch(){return Response.json({error:'backend unavailable'},{status:500});}};
-  const modern=new BrrrdCacheHandler(broken),legacy=new BrrrdLegacyCacheHandler({cacheBinding:broken});
-  await assert.rejects(modern.get('key',[]),/backend unavailable/);await assert.rejects(legacy.get('key',{}),/backend unavailable/);
-  await assert.rejects(modern.set('key',Promise.resolve({value:new ReadableStream({start(c){c.close();}}),tags:[],timestamp:Date.now()})),/backend unavailable/);
-  await assert.rejects(legacy.set('key',{kind:'FETCH',data:{}},{tags:[]}),/backend unavailable/);
-  await assert.rejects(new BrrrdCacheHandler({}).get('key',[]),/binding is required/);
+  const useCache=new BrrrdUseCacheHandler(broken),incrementalCache=new BrrrdIncrementalCacheHandler({cacheBinding:broken});
+  await assert.rejects(useCache.get('key',[]),/backend unavailable/);await assert.rejects(incrementalCache.get('key',{}),/backend unavailable/);
+  await assert.rejects(useCache.set('key',Promise.resolve({value:new ReadableStream({start(c){c.close();}}),tags:[],timestamp:Date.now()})),/backend unavailable/);
+  await assert.rejects(incrementalCache.set('key',{kind:'FETCH',data:{}},{tags:[]}),/backend unavailable/);
+  await assert.rejects(new BrrrdUseCacheHandler({}).get('key',[]),/binding is required/);
 });
 
 test('production requires the workerd binding even without an injected fixture', async () => {
-  const { BrrrdCacheHandler: Modern } = await loadNativeBundle(new URL('../runtime/cache-handler.mjs', import.meta.url));
-  const { BrrrdLegacyCacheHandler: Incremental } = await loadNativeBundle(new URL('../runtime/cache-handler-legacy.mjs', import.meta.url));
+  const { BrrrdUseCacheHandler: UseCache } = await loadNativeBundle(new URL('../runtime/use-cache-handler.mjs', import.meta.url));
+  const { BrrrdIncrementalCacheHandler: Incremental } = await loadNativeBundle(new URL('../runtime/incremental-cache-handler.mjs', import.meta.url));
   const previous = process.env.BRRRD_RUNTIME_ABI;
   process.env.BRRRD_RUNTIME_ABI = 'workerd-node-v1';
   try {
-    await assert.rejects(new Modern().get('key', []), /native BRRRD_CACHE binding is required/);
+    await assert.rejects(new UseCache().get('key', []), /native BRRRD_CACHE binding is required/);
     await assert.rejects(new Incremental().get('key', {}), /native BRRRD_CACHE binding is required/);
   } finally {
     if (previous === undefined) delete process.env.BRRRD_RUNTIME_ABI;
@@ -69,30 +69,30 @@ for(const status of [408,429,504]){
       if(refused.has(input.op))return Response.json({error:`refused ${input.op}`},{status});
       return p.binding.fetch(url,init);
     }};
-    const modern=new BrrrdCacheHandler(binding),legacy=new BrrrdLegacyCacheHandler({cacheBinding:binding});
-    const {cacheDegradation,resetDegradationLog}=await import('../runtime/cache-handler.mjs');const before={...cacheDegradation};
+    const useCache=new BrrrdUseCacheHandler(binding),incrementalCache=new BrrrdIncrementalCacheHandler({cacheBinding:binding});
+    const {cacheDegradation,resetDegradationLog}=await import('../runtime/use-cache-handler.mjs');const before={...cacheDegradation};
     resetDegradationLog();const warnings=[],warn=console.warn;
     const time=clock();console.warn=line=>warnings.push(JSON.parse(line));
     try{
-      assert.equal(await modern.get('key',[]),undefined);assert.equal(await legacy.get('key',{}),null);
+      assert.equal(await useCache.get('key',[]),undefined);assert.equal(await incrementalCache.get('key',{}),null);
       const entry={value:new ReadableStream({start(c){c.enqueue(new Uint8Array([1]));c.close();}}),tags:['t'],timestamp:Date.now()};
-      await modern.set('key',Promise.resolve(entry));
+      await useCache.set('key',Promise.resolve(entry));
       assert.deepEqual(new Uint8Array(await new Response(entry.value).arrayBuffer()),new Uint8Array([1]),'caller stream intact');
-      await legacy.set('key',{kind:'FETCH',data:{}},{tags:['t']});
+      await incrementalCache.set('key',{kind:'FETCH',data:{}},{tags:['t']});
       // Unknown soft-tag expiration: Infinity hands the check to get (Next's
       // contract), never 0 ("never revalidated"), which could revive an entry.
-      assert.equal(await modern.getExpiration(['t']),Infinity);
+      assert.equal(await useCache.getExpiration(['t']),Infinity);
       // A stored entry whose tag state read is refused is a miss, never a stale hit.
       refused.delete('get');refused.delete('set');
-      await legacy.set('page',{kind:'FETCH',data:{}},{tags:['t']});
-      await modern.set('mpage',Promise.resolve({...entry,value:new ReadableStream({start(c){c.close();}})}));
-      assert.equal(await legacy.get('page',{}),null);assert.equal(await modern.get('mpage',['soft']),undefined);
-      await assert.rejects(modern.updateTags(['t'],{expire:0}),/refused commit_tag/);
-      await assert.rejects(legacy.revalidateTag('t',{}),/refused commit_tag/);
+      await incrementalCache.set('page',{kind:'FETCH',data:{}},{tags:['t']});
+      await useCache.set('mpage',Promise.resolve({...entry,value:new ReadableStream({start(c){c.close();}})}));
+      assert.equal(await incrementalCache.get('page',{}),null);assert.equal(await useCache.get('mpage',['soft']),undefined);
+      await assert.rejects(useCache.updateTags(['t'],{expire:0}),/refused commit_tag/);
+      await assert.rejects(incrementalCache.revalidateTag('t',{}),/refused commit_tag/);
       // The summary is rate limited: one line for the burst above, then one
       // line per interval carrying what happened since the last line.
       assert.equal(warnings.length,1);
-      refused.add('get');time.advance(10_000);assert.equal(await modern.get('later',[]),undefined);
+      refused.add('get');time.advance(10_000);assert.equal(await useCache.get('later',[]),undefined);
     }finally{console.warn=warn;time.restore();}
     assert.deepEqual({readMisses:cacheDegradation.readMisses-before.readMisses,writesSkipped:cacheDegradation.writesSkipped-before.writesSkipped,
       expirationsDeferred:cacheDegradation.expirationsDeferred-before.expirationsDeferred},{readMisses:5,writesSkipped:2,expirationsDeferred:1});
@@ -103,10 +103,10 @@ for(const status of [408,429,504]){
 }
 
 test('native getExpiration reads committed tag state and keeps non-degraded errors',async()=>{
-  fresh();const p=provider(),handler=new BrrrdCacheHandler(p.binding);
+  fresh();const p=provider(),handler=new BrrrdUseCacheHandler(p.binding);
   await handler.updateTags(['t'],undefined);const expired=p.tags.get('t').expired;
   assert.ok(expired>0);assert.equal(await handler.getExpiration(['t','other']),expired);
-  const broken=new BrrrdCacheHandler({async fetch(){return Response.json({error:'backend unavailable'},{status:500});}});
+  const broken=new BrrrdUseCacheHandler({async fetch(){return Response.json({error:'backend unavailable'},{status:500});}});
   await assert.rejects(broken.getExpiration(['t']),/backend unavailable/);
 });
 
@@ -117,7 +117,7 @@ test('duration intent is read once, retains omitted expiry and passes explicit z
 
 // The fake provider checks only handler policy; actual page ISR uses CLI/Fleet.
 test('native page stale retention and path invalidation use the backend authority', async()=>{
-  fresh();const p=provider(),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding});
+  fresh();const p=provider(),handler=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding});
   await handler.set('timed',{kind:'APP_PAGE',html:'page',rscData:Buffer.from('flight'),headers:{'x-next-cache-tags':'_N_T_/isr'}},{revalidate:5});
   assert.equal(p.operations[0].ttl,0);
   assert.equal((await handler.get('timed',{})).value.html,'page');
@@ -132,7 +132,7 @@ test('native disk fallback uses original artifact age and cannot revive after pa
   fs.writeFileSync(path.join(root,'app/isr.rsc'),Buffer.from('real flight'));
   fs.writeFileSync(path.join(root,'app/isr.meta'),JSON.stringify({headers:{'x-next-cache-tags':'_N_T_/isr'}}));
   fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'disk',lastModified:{'app/isr.html':generated}}));
-  const p=provider(),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  const p=provider(),handler=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding,serverDistDir:root});
   const hit=await handler.get('/isr',{kind:'APP_PAGE'});assert.equal(hit.lastModified,generated);assert.equal(hit.value.rscData.toString(),'real flight');
   const sidecar=path.join(root,'brrrd-prerender-cache.json');
   for (const age of [0,-1,Date.now()+60000]) {
@@ -145,7 +145,7 @@ test('native disk fallback uses original artifact age and cannot revive after pa
 
 
 test('native get reads backend authority while another request has an unresolved producer', {timeout:1000},async()=>{
-  fresh();const p=provider(),writer=new BrrrdCacheHandler(p.binding),reader=new BrrrdCacheHandler(p.binding);
+  fresh();const p=provider(),writer=new BrrrdUseCacheHandler(p.binding),reader=new BrrrdUseCacheHandler(p.binding);
   const entry=text=>({value:new ReadableStream({start(c){c.enqueue(new TextEncoder().encode(text));c.close();}}),tags:[],stale:60,timestamp:Date.now(),expire:3600,revalidate:60});
   await writer.set('pending-native',Promise.resolve(entry('old')));
   let release;const producer=new Promise(resolve=>{release=resolve;});
@@ -157,7 +157,7 @@ test('native get reads backend authority while another request has an unresolved
 });
 
 test('one native read answers every tag of an entry, in order, deduplicated',async()=>{
-  fresh();const p=provider(),handler=new BrrrdCacheHandler(p.binding);
+  fresh();const p=provider(),handler=new BrrrdUseCacheHandler(p.binding);
   await handler.updateTags(['b'],undefined);const expired=p.tags.get('b').expired;
   const reads=p.operations.length;
   const tags=['_N_T_/layout','_N_T_/page','_N_T_/x','a','b','a','_N_T_/layout'];
@@ -174,7 +174,7 @@ test('one native read answers every tag of an entry, in order, deduplicated',asy
     return Response.json(value);
   }};
   fresh();
-  await assert.rejects(new BrrrdCacheHandler(shuffled).getExpiration(['a','b']),/snapshot/);
+  await assert.rejects(new BrrrdUseCacheHandler(shuffled).getExpiration(['a','b']),/snapshot/);
 });
 
 test('after a restart a build-time prerender older than the ledger renders fresh; newer builds are trusted',async t=>{
@@ -189,14 +189,14 @@ test('after a restart a build-time prerender older than the ledger renders fresh
   const started=Date.now()-1000;
   const sidecar=at=>fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'restart',lastModified:{'app/page.html':at}}));
   sidecar(started-60000);
-  fresh();let p=provider(started),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  fresh();let p=provider(started),handler=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding,serverDistDir:root});
   assert.equal(await handler.get('/page',{kind:'APP_PAGE'}),null,'prerender older than the restart');
   // The fresh render is stored after the start and served from then on.
   await handler.set('/page',{kind:'APP_PAGE',html:'fresh',rscData:Buffer.from('flight'),headers:{'x-next-cache-tags':'_N_T_/page'}},{revalidate:0});
   assert.equal((await handler.get('/page',{kind:'APP_PAGE'})).value.html,'fresh');
   // A build made after the process started is served as built.
   sidecar(started+500);
-  fresh();p=provider(started);handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  fresh();p=provider(started);handler=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding,serverDistDir:root});
   assert.equal((await handler.get('/page',{kind:'APP_PAGE'})).value.html.toString(),'build-time');
 });
 
@@ -208,7 +208,7 @@ test('after a restart Next status pages keep their build-time prerender and stat
   fs.writeFileSync(path.join(root,'app/_not-found.meta'),JSON.stringify({status:404,headers:{'x-next-cache-tags':'_N_T_/_not-found'}}));
   const started=Date.now();
   fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'status',lastModified:{'app/_not-found.html':started-60000}}));
-  fresh();const p=provider(started),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  fresh();const p=provider(started),handler=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding,serverDistDir:root});
   const hit=await handler.get('/_not-found',{kind:'APP_PAGE'});
   assert.equal(hit.value.status,404);
   // Next16.4's own route-cache key for the same page.
@@ -216,7 +216,7 @@ test('after a restart Next status pages keep their build-time prerender and stat
   for(const ext of ['html','rsc','meta'])fs.copyFileSync(path.join(root,'app/_not-found.'+ext),path.join(root,'route-cache/APP_PAGE/owner/$/_not-found.'+ext));
   fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'status',lastModified:{'app/_not-found.html':started-60000,'route-cache/APP_PAGE/owner/$/_not-found.html':started-60000}}));
   fresh();
-  const keyed=await new BrrrdLegacyCacheHandler({cacheBinding:provider(started).binding,serverDistDir:root}).get('/route-cache/APP_PAGE/owner/$/_not-found',{kind:'APP_PAGE'});
+  const keyed=await new BrrrdIncrementalCacheHandler({cacheBinding:provider(started).binding,serverDistDir:root}).get('/route-cache/APP_PAGE/owner/$/_not-found',{kind:'APP_PAGE'});
   assert.equal(keyed?.value?.status,404);
 });
 
@@ -232,7 +232,7 @@ test('after a restart a Cache Components shell renders fresh, status pages keep 
   const started=Date.now()-1000;
   fs.writeFileSync(path.join(root,'brrrd-prerender-cache.json'),JSON.stringify({version:1,buildId:'keep',lastModified:{'app/shell.html':started-60000,'app/_not-found.html':started-60000}}));
   const ctx={kind:'APP_PAGE',isRoutePPREnabled:true};
-  fresh();let p=provider(started),handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  fresh();let p=provider(started),handler=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding,serverDistDir:root});
   assert.equal(await handler.get('/shell',ctx),null);
   assert.equal((await handler.get('/_not-found',ctx))?.value?.status,404);
   // Next judges returned entries by its own tag manifest; the ledger start
@@ -241,6 +241,6 @@ test('after a restart a Cache Components shell renders fresh, status pages keep 
   // An invalidation recorded after the start still applies to both.
   const now=Date.now()-1;
   p.tags.set('_N_T_/_not-found',{tag:'_N_T_/_not-found',status:'committed',epoch:null,revision:'1',stale:now,expired:now});
-  fresh();handler=new BrrrdLegacyCacheHandler({cacheBinding:p.binding,serverDistDir:root});
+  fresh();handler=new BrrrdIncrementalCacheHandler({cacheBinding:p.binding,serverDistDir:root});
   assert.equal(await handler.get('/_not-found',ctx),null);
 });

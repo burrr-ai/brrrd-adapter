@@ -4,9 +4,9 @@ import fs from 'node:fs';
 
 import {
   ownRequestWork,
-  createOwnedCacheHandler,
-  createOwnedLegacyCacheHandler,
-} from '../runtime/cache-handler.mjs';
+  createOwnedUseCacheHandler,
+  createOwnedIncrementalCacheHandler,
+} from '../runtime/use-cache-handler.mjs';
 
 test('owner registers and returns the exact complete promise synchronously', async () => {
   const gate = Promise.withResolvers();
@@ -23,7 +23,7 @@ test('owner registers and returns the exact complete promise synchronously', asy
   assert.throws(() => ownRequestWork(() => {}, undefined), /promise/);
 });
 
-test('modern facade owns serialization, persistence and finally cleanup, including rejection', async () => {
+test('use cache facade owns serialization, persistence and finally cleanup, including rejection', async () => {
   const persisted = Promise.withResolvers();
   const pending = new Map();
   const submitted = [];
@@ -43,7 +43,7 @@ test('modern facade owns serialization, persistence and finally cleanup, includi
     getExpiration() { return Promise.resolve(42); },
     updateTags() { return Promise.resolve(); },
   };
-  const facade = createOwnedCacheHandler(handler, promise => owners.push(promise));
+  const facade = createOwnedUseCacheHandler(handler, promise => owners.push(promise));
   const entry = Promise.withResolvers();
   const work = facade.set('key', entry.promise);
   assert.equal(work, original);
@@ -62,11 +62,11 @@ test('modern facade owns serialization, persistence and finally cleanup, includi
   assert.equal(await facade.getExpiration(['tag']), 42);
   await facade.updateTags(['tag'], { expire: 0 });
   assert.equal(owners.length, 5);
-  assert.throws(() => createOwnedCacheHandler(handler, null), /owner/);
-  assert.throws(() => createOwnedCacheHandler({}, () => {}), /get/);
+  assert.throws(() => createOwnedUseCacheHandler(handler, null), /owner/);
+  assert.throws(() => createOwnedUseCacheHandler({}, () => {}), /get/);
 });
 
-test('legacy owner class preserves constructor, receiver and synchronous reset', async () => {
+test('IncrementalCache owner class preserves constructor, receiver and synchronous reset', async () => {
   const owners = [];
   class Base {
     #value;
@@ -77,7 +77,7 @@ test('legacy owner class preserves constructor, receiver and synchronous reset',
     revalidateTag(tags) { return Promise.resolve(tags); }
     resetRequestCache() { this.resets++; }
   }
-  const Owned = createOwnedLegacyCacheHandler(Base, promise => owners.push(promise));
+  const Owned = createOwnedIncrementalCacheHandler(Base, promise => owners.push(promise));
   const instance = new Owned('binding');
   assert.ok(instance instanceof Base);
   assert.deepEqual(await instance.get('key'), ['binding', 'key']);
@@ -86,13 +86,13 @@ test('legacy owner class preserves constructor, receiver and synchronous reset',
   assert.equal(instance.resetRequestCache(), undefined);
   assert.equal(instance.resets, 1);
   assert.equal(owners.length, 3);
-  assert.throws(() => createOwnedLegacyCacheHandler(Base, null), /owner/);
-  assert.throws(() => createOwnedLegacyCacheHandler(class {}, () => {}), /get/);
+  assert.throws(() => createOwnedIncrementalCacheHandler(Base, null), /owner/);
+  assert.throws(() => createOwnedIncrementalCacheHandler(class {}, () => {}), /get/);
 });
 
 
 test('native execution never stores producer promises in module cache Maps', {timeout:1000},async()=>{
-  const sourceUrl=new URL('../runtime/cache-handler.mjs',import.meta.url);
+  const sourceUrl=new URL('../runtime/use-cache-handler.mjs',import.meta.url);
   const tagUrl=new URL('../runtime/cache-tags.mjs',import.meta.url).href;
   let assignments=0;
   class DataMap extends Map {
@@ -103,8 +103,8 @@ test('native execution never stores producer promises in module cache Maps', {ti
   globalThis.__brrrd_next_cache_tags_manifest=new Map();
   try {
     const source=fs.readFileSync(sourceUrl,'utf8').replace("'./cache-tags.mjs'",JSON.stringify(tagUrl)).replaceAll('new Map()','new globalThis.__nativePublicationProbeMap()');
-    const {BrrrdCacheHandler}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
-    const handler=new BrrrdCacheHandler({async fetch(_url,init){
+    const {BrrrdUseCacheHandler}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+    const handler=new BrrrdUseCacheHandler({async fetch(_url,init){
       const length=new DataView(init.body.buffer,init.body.byteOffset,4).getUint32(0,false);
       const op=JSON.parse(new TextDecoder().decode(init.body.subarray(4,4+length))).op;
       return op==='get'?new Response(null,{status:404}):Response.json(null);

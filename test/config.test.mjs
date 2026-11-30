@@ -28,7 +28,7 @@ function supportFile(ctx, variant) {
 
 function assertMaterialized(filePath) {
   assert.equal(fs.statSync(filePath).isFile(), true);
-  assert.match(fs.readFileSync(filePath, "utf8"), /BrrrdCacheHandler|Legacy/);
+  assert.match(fs.readFileSync(filePath, "utf8"), /BrrrdUseCacheHandler|BrrrdIncrementalCacheHandler/);
 }
 
 function withEnv(patch, fn) {
@@ -119,7 +119,7 @@ test("next server env helpers preserve Next build-time feature flags", () => {
   assert.equal(runtimeEnv.__NEXT_USE_NODE_STREAMS, "true");
 });
 
-test("modifyConfig registers modern and legacy cache handlers for webpack builds", () => {
+test("modifyConfig registers use cache and IncrementalCache handlers for webpack builds", () => {
   withEnv(
     {
       IS_WEBPACK_TEST: "1",
@@ -179,7 +179,7 @@ test("modifyConfig falls back to cwd when Next omits projectDir", () => {
   );
 });
 
-test("modifyConfig skips modern cacheHandlers during Turbopack builds", () => {
+test("modifyConfig skips cacheHandlers during Turbopack builds", () => {
   withEnv(
     {
       IS_WEBPACK_TEST: undefined,

@@ -1,31 +1,18 @@
 import {
-  createOwnedLegacyCacheHandler,
+  createOwnedIncrementalCacheHandler,
   degradedCacheRead,
   degradedCacheWrite,
   nativeCacheBinding,
   nativeTagState,
   nowMs,
   updateBuildTagsManifest,
-} from './cache-handler.mjs';
+} from './use-cache-handler.mjs';
 import { cacheTagPublication, tagMutation } from './cache-tags.mjs';
 
-// A-6: Polyfill for the CacheHandler interface of Next.js's legacy IncrementalCache.
-// Used by `unstable_cache`, fetch revalidate, page ISR, etc. Register this module
-// under `cacheHandler` (singular) in next.config.
-//
-// Interface: the CacheHandler from next/dist/server/lib/incremental-cache/index.d.ts.
-// CacheHandlerValue = { lastModified, age?, cacheState?, value: IncrementalCacheValue | null }
-//
-// Serialization strategy: JSON.stringify the entire CacheHandlerValue and store it
-// as utf-8 bytes. However, an APP_PAGE cache value carries non-plain fields such as
-// `rscData`/`html` (Node Buffer) and `segmentData` (Map). A plain JSON round-trip
-// mangles Buffer into {type:"Buffer",data:[…]}, so when serving static RSC the
-// readable getter of `RenderResult.fromStatic` fails `Buffer.isBuffer` and returns a
-// plain object instead of a web stream. Next's `pipeToNodeResponse` then throws a
-// 500 (E180) complaining there is no `.pipeTo`. To avoid this we encode
-// Buffer/Uint8Array/Map as sentinels for a lossless round-trip (ReadableStream is
-// still out of scope — the modern cacheHandlers (cache-handler.mjs) handle stream
-// values separately).
+// Implements Next's IncrementalCache class (`cacheHandler`) for ISR, fetch
+// caching and `unstable_cache`. Cache values use JSON with lossless encodings
+// for Buffer, Uint8Array and Map, including APP_PAGE RSC and segment data.
+// The `use cache` handler stores ReadableStream values separately.
 
 const BUF = globalThis.Buffer;
 const NEXT_CACHE_TAGS_HEADER = "x-next-cache-tags";
@@ -662,7 +649,7 @@ function freshRenderCannotReplace(cacheKey) {
   return NEXT_STATUS_ROUTES.has(cachePathname(cacheKey));
 }
 
-class BrrrdLegacyCacheHandler {
+class BrrrdIncrementalCacheHandler {
   constructor(ctx = {}) {
     this.binding = ctx.cacheBinding;
     this.fs = ctx.fs;
@@ -795,18 +782,18 @@ class BrrrdLegacyCacheHandler {
   }
 }
 
-let cacheHandlerClass = BrrrdLegacyCacheHandler;
+let incrementalCacheHandler = BrrrdIncrementalCacheHandler;
 let configuredNativeOwner;
 
-export function configureNativeLegacyCacheHandler(owner) {
+export function configureNativeIncrementalCacheHandler(owner) {
   if (configuredNativeOwner !== undefined) {
     if (configuredNativeOwner !== owner) throw new Error('competing native cache work owner');
-    return cacheHandlerClass;
+    return incrementalCacheHandler;
   }
-  const owned = createOwnedLegacyCacheHandler(BrrrdLegacyCacheHandler, owner);
+  const owned = createOwnedIncrementalCacheHandler(BrrrdIncrementalCacheHandler, owner);
   configuredNativeOwner = owner;
-  cacheHandlerClass = owned;
-  return cacheHandlerClass;
+  incrementalCacheHandler = owned;
+  return incrementalCacheHandler;
 }
 
-export { cacheHandlerClass as default, BrrrdLegacyCacheHandler, decodeReviver, encodeReplacer };
+export { incrementalCacheHandler as default, BrrrdIncrementalCacheHandler, decodeReviver, encodeReplacer };

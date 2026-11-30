@@ -7,11 +7,11 @@ import { test } from "node:test";
 import * as esbuild from "esbuild";
 import { cacheBindingFixture } from "./fixtures/cache-binding.mjs";
 
-import cacheHandler, {
-  BrrrdCacheHandler,
-  cacheHandler as namedCacheHandler,
-} from "@brrrd/adapter/cache-handler";
-import LegacyCacheHandler from "@brrrd/adapter/cache-handler-legacy";
+import useCacheHandler, {
+  BrrrdUseCacheHandler,
+  useCacheHandler as namedUseCacheHandler,
+} from "@brrrd/adapter/use-cache-handler";
+import IncrementalCacheHandler from "@brrrd/adapter/incremental-cache-handler";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
@@ -65,10 +65,10 @@ function cacheFs() {
   };
 }
 
-async function freshLegacyCacheHandlerClass() {
-  const url = pathToFileURL(path.join(repoRoot, "runtime/cache-handler-legacy.mjs"));
+async function freshIncrementalCacheHandlerClass() {
+  const url = pathToFileURL(path.join(repoRoot, "runtime/incremental-cache-handler.mjs"));
   url.search = `fresh=${Date.now()}-${Math.random()}`;
-  return (await import(url.href)).BrrrdLegacyCacheHandler;
+  return (await import(url.href)).BrrrdIncrementalCacheHandler;
 }
 
 test("cache handlers mirror tag invalidations into Next tags manifest", async () => {
@@ -77,16 +77,16 @@ test("cache handlers mirror tag invalidations into Next tags manifest", async ()
   try {
     globalThis.__brrrd_next_cache_tags_manifest = manifest;
 
-    await cacheHandler.updateTags(["tag:modern"]);
-    assert.ok(manifest.get("tag:modern").expired > 0);
+    await useCacheHandler.updateTags(["tag:use-cache"]);
+    assert.ok(manifest.get("tag:use-cache").expired > 0);
 
-    await cacheHandler.updateTags(["tag:profile"], { expire: 7 });
+    await useCacheHandler.updateTags(["tag:profile"], { expire: 7 });
     assert.ok(manifest.get("tag:profile").stale > 0);
     assert.ok(manifest.get("tag:profile").expired >= manifest.get("tag:profile").stale);
 
-    const legacy = new LegacyCacheHandler();
-    await legacy.revalidateTag(["tag:legacy"]);
-    assert.ok(manifest.get("tag:legacy").expired > 0);
+    const incrementalCache = new IncrementalCacheHandler();
+    await incrementalCache.revalidateTag(["tag:incremental-cache"]);
+    assert.ok(manifest.get("tag:incremental-cache").expired > 0);
   } finally {
     if (previousManifest === undefined) {
       delete globalThis.__brrrd_next_cache_tags_manifest;
@@ -96,18 +96,20 @@ test("cache handlers mirror tag invalidations into Next tags manifest", async ()
   }
 });
 
-test("modern cache handler default export is the CacheHandler object", () => {
-  assert.equal(cacheHandler, namedCacheHandler);
-  assert.ok(cacheHandler instanceof BrrrdCacheHandler);
+test("use cache exports a handler object and existing subpaths keep their module identity", async () => {
+  assert.equal(useCacheHandler, namedUseCacheHandler);
+  assert.equal((await import("@brrrd/adapter/cache-handler")).default, useCacheHandler);
+  assert.equal((await import("@brrrd/adapter/cache-handler-legacy")).default, IncrementalCacheHandler);
+  assert.ok(useCacheHandler instanceof BrrrdUseCacheHandler);
   for (const method of ["get", "set", "refreshTags", "getExpiration", "updateTags"]) {
-    assert.equal(typeof cacheHandler[method], "function");
+    assert.equal(typeof useCacheHandler[method], "function");
   }
 });
 
-test("legacy cache handler persists build-time fetch cache entries to disk", async () => {
-  const tmp = tempDir("legacy-build-fetch-");
+test("IncrementalCache handler persists build-time fetch cache entries to disk", async () => {
+  const tmp = tempDir("incremental-cache-build-fetch-");
   const serverDistDir = path.join(tmp, ".next", "server");
-  const FirstHandler = await freshLegacyCacheHandlerClass();
+  const FirstHandler = await freshIncrementalCacheHandlerClass();
   const first = new FirstHandler({
     fs: cacheFs(),
     flushToDisk: true,
@@ -133,7 +135,7 @@ test("legacy cache handler persists build-time fetch cache entries to disk", asy
     },
   );
 
-  const SecondHandler = await freshLegacyCacheHandlerClass();
+  const SecondHandler = await freshIncrementalCacheHandlerClass();
   const second = new SecondHandler({
     fs: cacheFs(),
     flushToDisk: true,
@@ -151,10 +153,10 @@ test("legacy cache handler persists build-time fetch cache entries to disk", asy
   assert.deepEqual(hit.value.tags, ["tag:fetch"]);
 });
 
-test("legacy cache handler persists build-time app page entries to disk", async () => {
-  const tmp = tempDir("legacy-build-app-page-");
+test("IncrementalCache handler persists build-time app page entries to disk", async () => {
+  const tmp = tempDir("incremental-cache-build-app-page-");
   const serverDistDir = path.join(tmp, ".next", "server");
-  const FirstHandler = await freshLegacyCacheHandlerClass();
+  const FirstHandler = await freshIncrementalCacheHandlerClass();
   const first = new FirstHandler({
     fs: cacheFs(),
     flushToDisk: true,
@@ -180,7 +182,7 @@ test("legacy cache handler persists build-time app page entries to disk", async 
     },
   );
 
-  const SecondHandler = await freshLegacyCacheHandlerClass();
+  const SecondHandler = await freshIncrementalCacheHandlerClass();
   const second = new SecondHandler({
     fs: cacheFs(),
     flushToDisk: true,
@@ -199,8 +201,8 @@ test("legacy cache handler persists build-time app page entries to disk", async 
   assert.equal(hit.value.segmentData.get("/__PAGE__").toString(), "segment-rsc");
 });
 
-test("legacy cache handler reads build-time PPR APP_PAGE entries from serverDistDir", async () => {
-  const root = tempDir("legacy-app-page");
+test("IncrementalCache handler reads build-time PPR APP_PAGE entries from serverDistDir", async () => {
+  const root = tempDir("incremental-cache-app-page");
   try {
     const serverDistDir = path.join(root, ".next", "server");
     const appDir = path.join(serverDistDir, "app");
@@ -230,8 +232,8 @@ test("legacy cache handler reads build-time PPR APP_PAGE entries from serverDist
 
     globalThis.__brrrd_next_cache_tags_manifest = new Map();
     const { binding: cacheBinding } = cacheBindingFixture();
-    const legacy = new LegacyCacheHandler({ serverDistDir, cacheBinding });
-    const hit = await legacy.get("/%F0%9F%8E%89", {
+    const incrementalCache = new IncrementalCacheHandler({ serverDistDir, cacheBinding });
+    const hit = await incrementalCache.get("/%F0%9F%8E%89", {
       kind: "APP_PAGE",
       isRoutePPREnabled: true,
       isFallback: false,
@@ -252,8 +254,8 @@ test("legacy cache handler reads build-time PPR APP_PAGE entries from serverDist
   }
 });
 
-test("legacy cache handler resolves dynamic build-time PPR APP_PAGE templates for concrete params", async () => {
-  const root = tempDir("legacy-dynamic-app-page");
+test("IncrementalCache handler resolves dynamic build-time PPR APP_PAGE templates for concrete params", async () => {
+  const root = tempDir("incremental-cache-dynamic-app-page");
   try {
     const serverDistDir = path.join(root, ".next", "server");
     const appDir = path.join(serverDistDir, "app");
@@ -291,8 +293,8 @@ test("legacy cache handler resolves dynamic build-time PPR APP_PAGE templates fo
 
     globalThis.__brrrd_next_cache_tags_manifest = new Map();
     const { binding: cacheBinding } = cacheBindingFixture();
-    const legacy = new LegacyCacheHandler({ serverDistDir, cacheBinding });
-    const hit = await legacy.get("/acme/dashboard", {
+    const incrementalCache = new IncrementalCacheHandler({ serverDistDir, cacheBinding });
+    const hit = await incrementalCache.get("/acme/dashboard", {
       kind: "APP_PAGE",
       isRoutePPREnabled: true,
       isFallback: false,
@@ -312,8 +314,8 @@ test("legacy cache handler resolves dynamic build-time PPR APP_PAGE templates fo
   }
 });
 
-test("legacy cache handler is safe for edge webpack scans", async () => {
-  const source = path.join(repoRoot, "runtime", "cache-handler-legacy.mjs");
+test("IncrementalCache handler is safe for edge webpack scans", async () => {
+  const source = path.join(repoRoot, "runtime", "incremental-cache-handler.mjs");
 
   await esbuild.build({
     entryPoints: [source],
@@ -326,7 +328,7 @@ test("legacy cache handler is safe for edge webpack scans", async () => {
 });
 
 test('Node build get still waits for its local pending cache producer', {timeout:1000},async()=>{
-  const { BrrrdCacheHandler }=await import('../runtime/cache-handler.mjs');const handler=new BrrrdCacheHandler();
+  const { BrrrdUseCacheHandler }=await import('../runtime/use-cache-handler.mjs');const handler=new BrrrdUseCacheHandler();
   let release;const pending=new Promise(resolve=>{release=resolve;});let completed=false;
   const write=handler.set('node-build-pending-contract',pending);
   const read=handler.get('node-build-pending-contract',[]).then(value=>{completed=true;return value;});
@@ -336,11 +338,11 @@ test('Node build get still waits for its local pending cache producer', {timeout
 });
 
 for (const mode of ["Node build", "workerd binding"]) {
-  test(`modern cache contract with the ${mode}`, async () => {
+  test(`use cache contract with the ${mode}`, async () => {
     globalThis.__brrrd_next_cache_tags_manifest = new Map();
     const binding = mode === "workerd binding" ? cacheBindingFixture().binding : undefined;
-    const handler = new BrrrdCacheHandler(binding);
-    const key = `modern-contract-${mode}`;
+    const handler = new BrrrdUseCacheHandler(binding);
+    const key = `useCache-contract-${mode}`;
     const hardTag = `hard-${mode}`;
     const softTag = `soft-${mode}`;
     const bytes = new Uint8Array([0, 255, 128, 10]);
@@ -368,7 +370,7 @@ for (const mode of ["Node build", "workerd binding"]) {
   test(`incremental FETCH cache contract with the ${mode}`, async () => {
     globalThis.__brrrd_next_cache_tags_manifest = new Map();
     const cacheBinding = mode === "workerd binding" ? cacheBindingFixture().binding : undefined;
-    const handler = new LegacyCacheHandler({ cacheBinding });
+    const handler = new IncrementalCacheHandler({ cacheBinding });
     const key = `fetch-contract-${mode}`;
     const stored = `stored-${mode}`;
     const added = `added-${mode}`;

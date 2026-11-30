@@ -7,7 +7,7 @@ import {
   runCompatibilityAfterBundle,
 } from "./compatibility/index.js";
 import { nextServerDefineEnv } from "./next-config.js";
-import { materializeCacheSupport } from "./config.js";
+import { incrementalCacheSupport, materializeCacheSupport, useCacheSupport } from "./config.js";
 import {
   createRuntimeDependencyPlugin,
   runtimeDependencyExternals,
@@ -91,10 +91,10 @@ export async function bundleAppHandler(
   const nextTagsManifestModule = resolveModulePath("next/dist/server/lib/incremental-cache/tags-manifest.external", ctx);
   // Keep one runtime module identity for publication across dispatcher and lazy Next imports.
   const cacheSupport = materializeCacheSupport(path.join(ctx.outDir, "runtime"));
-  const cacheModule = path.join(cacheSupport, "cache-handler.mjs");
-  const legacyModule = path.join(cacheSupport, "cache-handler-legacy.mjs");
-  const brrrdCacheHandlerModule = "./" + path.relative(path.dirname(outfile), cacheModule).split(path.sep).join("/");
-  const brrrdLegacyCacheHandlerModule = "./" + path.relative(path.dirname(outfile), legacyModule).split(path.sep).join("/");
+  const useCacheHandlerPath = path.join(cacheSupport, useCacheSupport.filename);
+  const incrementalCacheHandlerPath = path.join(cacheSupport, incrementalCacheSupport.filename);
+  const useCacheHandlerModule = "./" + path.relative(path.dirname(outfile), useCacheHandlerPath).split(path.sep).join("/");
+  const incrementalCacheHandlerModule = "./" + path.relative(path.dirname(outfile), incrementalCacheHandlerPath).split(path.sep).join("/");
 
   const dispatcherCode = `
 // Next requires its official baseline before modules capture AsyncLocalStorage.
@@ -102,13 +102,13 @@ import ${JSON.stringify(nextEnvironmentBaseline)};
 import { waitUntil as __brrrdRuntimeWaitUntil } from 'cloudflare:workers';
 import * as __brrrdNextCacheHandlers from ${JSON.stringify(nextCacheHandlersModule)};
 import { tagsManifest as __brrrdNextTagsManifest } from ${JSON.stringify(nextTagsManifestModule)};
-import __brrrdCacheHandler, { createCacheBinding as __brrrdCacheBinding, ownRequestWork as __brrrdOwnWork, configureNativeCacheHandler as __brrrdConfigureCacheOwner } from ${JSON.stringify(brrrdCacheHandlerModule)};
-import __brrrdLegacyCacheHandler, { configureNativeLegacyCacheHandler as __brrrdConfigureLegacyOwner } from ${JSON.stringify(brrrdLegacyCacheHandlerModule)};
+import __brrrdCacheHandler, { createCacheBinding as __brrrdCacheBinding, ownRequestWork as __brrrdOwnWork, configureNativeUseCacheHandler as __brrrdConfigureUseCacheOwner } from ${JSON.stringify(useCacheHandlerModule)};
+import __brrrdIncrementalCacheHandler, { configureNativeIncrementalCacheHandler as __brrrdConfigureIncrementalCacheOwner } from ${JSON.stringify(incrementalCacheHandlerModule)};
 
 // The injected function resolves the current IoContext at call time. No request
 // ExecutionContext or ALS store is retained in this module-level owner.
-__brrrdConfigureCacheOwner(__brrrdRuntimeWaitUntil);
-__brrrdConfigureLegacyOwner(__brrrdRuntimeWaitUntil);
+__brrrdConfigureUseCacheOwner(__brrrdRuntimeWaitUntil);
+__brrrdConfigureIncrementalCacheOwner(__brrrdRuntimeWaitUntil);
 
 const routeLoaders = {
 ${moduleEntries}
@@ -174,7 +174,7 @@ async function ensureBrrrdCacheHandlers() {
       const registry = globalThis[registryKey] || {};
       for (const [name, handler] of Object.entries({
         DefaultCache: __brrrdCacheHandler, RemoteCache: __brrrdCacheHandler,
-        FetchCache: __brrrdLegacyCacheHandler,
+        FetchCache: __brrrdIncrementalCacheHandler,
       })) {
         if (registry[name] && registry[name] !== handler) {
           throw new Error('unsupported competing Next cache handler: ' + name);
@@ -329,7 +329,7 @@ export default async function dispatch(routeId, req, res) {
         ".wasm": "binary",
         ".map": "js",
       },
-      external: [...runtimeDependencyExternals(), 'cloudflare:workers', brrrdCacheHandlerModule, brrrdLegacyCacheHandlerModule],
+      external: [...runtimeDependencyExternals(), 'cloudflare:workers', useCacheHandlerModule, incrementalCacheHandlerModule],
       banner: {
         js: runtimeRequireBanner(),
       },

@@ -6,12 +6,31 @@ import type { NextConfigComplete } from "next/dist/server/config-shared.js";
 import { applyPostponedStateLimit } from "./postponed-state-limit.js";
 
 const SUPPORT_DIR = "node_modules/.cache/@brrrd/adapter";
-export const cacheSupportFiles = ["cache-handler", "cache-handler-legacy", "cache-tags"]
-  .map((name) => ({
+const USE_CACHE_SOURCE = "use-cache-handler.mjs";
+
+function cacheSupportFile(name: string, sourceName: string) {
+  const filename = `${name}.mjs`;
+  return {
     name,
-    relative: `${SUPPORT_DIR}/${name}.mjs`,
-    source: fileURLToPath(new URL(`../runtime/${name}.mjs`, import.meta.url)),
-  }));
+    filename,
+    relative: `${SUPPORT_DIR}/${filename}`,
+    source: fileURLToPath(new URL(`../runtime/${sourceName}`, import.meta.url)),
+  };
+}
+
+// brrrd's workerd-node-v1 admission checks these exact artifact paths.
+export const useCacheSupport = cacheSupportFile("cache-handler", USE_CACHE_SOURCE);
+export const incrementalCacheSupport = cacheSupportFile("cache-handler-legacy", "incremental-cache-handler.mjs");
+export const cacheSupportFiles = [
+  useCacheSupport,
+  incrementalCacheSupport,
+  cacheSupportFile("cache-tags", "cache-tags.mjs"),
+];
+
+export function incrementalCacheArtifactContents(): Buffer {
+  const source = fs.readFileSync(incrementalCacheSupport.source, "utf8");
+  return Buffer.from(source.replace(`./${USE_CACHE_SOURCE}`, `./${useCacheSupport.filename}`));
+}
 
 type BuildBundler = "webpack" | "turbopack";
 type ModifyConfigContext = {
@@ -61,9 +80,11 @@ export function detectBuildBundler(): BuildBundler {
 export function materializeCacheSupport(projectDir: string): string {
   const targetDir = path.join(projectDir, SUPPORT_DIR);
   fs.mkdirSync(targetDir, { recursive: true });
-  for (const { name, source } of cacheSupportFiles) {
-    const sourceBytes = fs.readFileSync(source);
-    const target = path.join(targetDir, `${name}.mjs`);
+  for (const file of cacheSupportFiles) {
+    const sourceBytes = file === incrementalCacheSupport
+      ? incrementalCacheArtifactContents()
+      : fs.readFileSync(file.source);
+    const target = path.join(targetDir, file.filename);
     const current = fs.existsSync(target) ? fs.readFileSync(target) : undefined;
     if (!current?.equals(sourceBytes)) fs.writeFileSync(target, sourceBytes);
   }
@@ -82,10 +103,10 @@ export function modifyConfig(
   // together. The workerd dispatcher installs its shared handler on both bundlers.
   if (detectBuildBundler() === "webpack") {
     config.cacheHandlers ??= {};
-    config.cacheHandlers.default ||= path.join(support, "cache-handler.mjs");
+    config.cacheHandlers.default ||= path.join(support, useCacheSupport.filename);
   }
   // Next's IncrementalCache interface handles ISR, unstable_cache and fetch caching.
-  config.cacheHandler ||= path.join(support, "cache-handler-legacy.mjs");
+  config.cacheHandler ||= path.join(support, incrementalCacheSupport.filename);
   applyPostponedStateLimit(config, projectDir);
 
   return config;

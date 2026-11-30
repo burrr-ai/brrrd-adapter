@@ -1,7 +1,7 @@
 import { cacheTagPublication, tagMutation } from './cache-tags.mjs';
 
-// Implements the Next.js 16 cacheHandlers interface. This module is imported by
-// the Next build and by workerd. Next expects a handler object as the default export.
+// Implements Next's `cacheHandlers` interface for `use cache`. Next expects
+// a handler object as the default export during the build and in workerd.
 
 const memoryEntries = new Map();
 const memoryTagStates = new Map();
@@ -71,7 +71,7 @@ export function ownRequestWork(owner, promise) {
   return promise;
 }
 
-export function createOwnedCacheHandler(handler, owner) {
+export function createOwnedUseCacheHandler(handler, owner) {
   if (typeof owner !== "function") throw new TypeError("request work owner is required");
   for (const method of ["get", "set", "refreshTags", "getExpiration", "updateTags"]) {
     if (typeof handler?.[method] !== "function") throw new TypeError(`cache handler requires ${method}`);
@@ -85,12 +85,12 @@ export function createOwnedCacheHandler(handler, owner) {
   };
 }
 
-export function createOwnedLegacyCacheHandler(Handler, owner) {
+export function createOwnedIncrementalCacheHandler(Handler, owner) {
   if (typeof owner !== "function") throw new TypeError("request work owner is required");
   for (const method of ["get", "set", "revalidateTag"]) {
-    if (typeof Handler?.prototype?.[method] !== "function") throw new TypeError(`legacy cache handler requires ${method}`);
+    if (typeof Handler?.prototype?.[method] !== "function") throw new TypeError(`IncrementalCache handler requires ${method}`);
   }
-  return class OwnedLegacyCacheHandler extends Handler {
+  return class OwnedIncrementalCacheHandler extends Handler {
     get(...args) { return ownRequestWork(owner, super.get(...args)); }
     set(...args) { return ownRequestWork(owner, super.set(...args)); }
     revalidateTag(...args) { return ownRequestWork(owner, super.revalidateTag(...args)); }
@@ -266,7 +266,7 @@ function cloneCacheEntryForStorage(entry) {
   return valueForStorage;
 }
 
-class BrrrdCacheHandler {
+class BrrrdUseCacheHandler {
   constructor(binding) { this.binding = binding; }
 
   async get(cacheKey, softTags) {
@@ -364,24 +364,24 @@ class BrrrdCacheHandler {
   }
 }
 
-const buildCacheHandler = new BrrrdCacheHandler();
-let cacheHandler = buildCacheHandler;
+const buildCacheHandler = new BrrrdUseCacheHandler();
+let useCacheHandler = buildCacheHandler;
 let configuredNativeOwner;
 
-export function configureNativeCacheHandler(owner) {
+export function configureNativeUseCacheHandler(owner) {
   if (configuredNativeOwner !== undefined) {
     if (configuredNativeOwner !== owner) throw new Error('competing native cache work owner');
-    return cacheHandler;
+    return useCacheHandler;
   }
-  const owned = createOwnedCacheHandler(buildCacheHandler, owner);
+  const owned = createOwnedUseCacheHandler(buildCacheHandler, owner);
   configuredNativeOwner = owner;
-  cacheHandler = owned;
-  return cacheHandler;
+  useCacheHandler = owned;
+  return useCacheHandler;
 }
 
 // Live exports keep bootstrap publication and Next's later dynamic import of
 // this external module on the same owned handler. Node build never configures it.
-export { BrrrdCacheHandler, cacheHandler, cacheHandler as default };
+export { BrrrdUseCacheHandler, useCacheHandler, useCacheHandler as default };
 
 
 // The workerd-node-v1 cache transport. The caller supplies its real env binding;

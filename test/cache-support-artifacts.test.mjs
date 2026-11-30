@@ -28,11 +28,11 @@ test('actual Next config import and unpacked cache artifact retain the closed mo
   assert.ok(items.every(v=>path.dirname(v.packagePath)==='runtime/node_modules/.cache/@brrrd/adapter'));
   const unpacked=path.join(root,'unpacked');executeArtifactPlan({items},unpacked);
   const base=path.join(unpacked,'runtime/node_modules/.cache/@brrrd/adapter');
-  const modern=await import(pathToFileURL(path.join(base,'cache-handler.mjs')));
-  const legacy=await import(pathToFileURL(path.join(base,'cache-handler-legacy.mjs')));
+  const useCache=await import(pathToFileURL(path.join(base,'cache-handler.mjs')));
+  const incrementalCache=await import(pathToFileURL(path.join(base,'cache-handler-legacy.mjs')));
   const policy=await import(pathToFileURL(path.join(base,'cache-tags.mjs')));
-  assert.ok(modern.default instanceof modern.BrrrdCacheHandler);
-  assert.equal(typeof legacy.default,'function');assert.equal(typeof policy.CacheTagPublication,'function');
+  assert.ok(useCache.default instanceof useCache.BrrrdUseCacheHandler);
+  assert.equal(typeof incrementalCache.default,'function');assert.equal(typeof policy.CacheTagPublication,'function');
   assert.deepEqual(fs.readdirSync(base).sort(),names);
 });
 

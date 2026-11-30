@@ -32,8 +32,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./cache-handler": "./runtime/cache-handler.mjs",
-    "./cache-handler-legacy": "./runtime/cache-handler-legacy.mjs"
+    "./use-cache-handler": "./runtime/use-cache-handler.mjs",
+    "./incremental-cache-handler": "./runtime/incremental-cache-handler.mjs",
+    "./cache-handler": "./runtime/use-cache-handler.mjs",
+    "./cache-handler-legacy": "./runtime/incremental-cache-handler.mjs"
   },
   "scripts": {
     "build": "tsc",
