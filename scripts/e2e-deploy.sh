@@ -173,34 +173,6 @@ EOF
   export PATH="$HARNESS_DIR/bin:$PATH"
 }
 
-resolve_brrrd_bin() {
-  if [[ -n "${BRRRD_BIN:-}" ]]; then
-    [[ -x "$BRRRD_BIN" ]] || die "BRRRD_BIN is not executable: $BRRRD_BIN"
-    printf '%s\n' "$BRRRD_BIN"
-    return 0
-  fi
-
-  local candidate
-  for candidate in \
-    "$ADAPTER_DIR/../brrrd/target/debug/brrrd" \
-    "$ADAPTER_DIR/../brrrd/target/release/brrrd" \
-    "${GITHUB_WORKSPACE:-}/brrrd/target/debug/brrrd" \
-    "${GITHUB_WORKSPACE:-}/brrrd/target/release/brrrd"
-  do
-    if [[ -n "$candidate" && -x "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-
-  if command -v brrrd >/dev/null 2>&1; then
-    command -v brrrd
-    return 0
-  fi
-
-  die "brrrd binary not found. Set BRRRD_BIN or checkout/build ../brrrd."
-}
-
 start_brrrd() {
   local rust_log="${BRRRD_RUST_LOG:-${RUST_LOG:-info}}"
   local env_args=("RUST_LOG=$rust_log")
@@ -292,6 +264,10 @@ wait_until_ready() {
 }
 
 [[ -f package.json ]] || die "e2e-deploy.sh must run from an isolated Next app directory"
+[[ -n "${BRRRD_BIN:-}" ]] || die "Set BRRRD_BIN to the native brrrd CLI path"
+[[ -f "$BRRRD_BIN" && -x "$BRRRD_BIN" ]] || die "BRRRD_BIN is not an executable file: $BRRRD_BIN"
+# A bare filename is a path relative to the app, never a PATH lookup.
+[[ "$BRRRD_BIN" == /* ]] || BRRRD_BIN="$APP_DIR/$BRRRD_BIN"
 
 mkdir -p "$HARNESS_DIR"
 : >"$BUILD_LOG"
@@ -335,7 +311,6 @@ pm_build
 PACKAGE_DIR="${BRRRD_PACKAGE_DIR:-dist/brrrd}"
 [[ -f "$PACKAGE_DIR/manifest.json" ]] || die "next build did not produce $PACKAGE_DIR/manifest.json"
 
-BRRRD_BIN="$(resolve_brrrd_bin)"
 PORT="${BRRRD_HARNESS_PORT:-$(pick_port)}"
 URL="http://127.0.0.1:$PORT"
 BUILD_ID="$(cat .next/BUILD_ID 2>/dev/null || printf 'undefined')"

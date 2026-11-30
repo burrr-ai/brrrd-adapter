@@ -13,6 +13,18 @@ import { forwardedBrrrdEnvAssignments } from "../scripts/runtime-env.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
+test("deploy requires an explicit native CLI before installing app dependencies", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "brrrd-harness-bin-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "package.json"), "{}\n");
+  assert.throws(() => execFileSync(path.join(repoRoot, "scripts", "e2e-deploy.sh"), {
+    cwd: dir,
+    env: { ...process.env, BRRRD_BIN: "" },
+    stdio: "pipe",
+  }), /Set BRRRD_BIN to the native brrrd CLI path/);
+  assert.equal(fs.existsSync(path.join(dir, ".brrrd-harness")), false);
+});
+
 test("runtime env helper forwards app env through brrrd service env names", () => {
   assert.deepEqual(
     forwardedBrrrdEnvAssignments({

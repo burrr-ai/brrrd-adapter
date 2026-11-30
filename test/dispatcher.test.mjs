@@ -769,13 +769,9 @@ module.exports = {
     },
   );
 
-  const previousModules = globalThis.__brrrd_modules;
   const previousRuntimeRoot = globalThis.__brrrd_turbopack_runtime_root;
-  const previousNodeModulesRoot = globalThis.__brrrd_node_modules_root;
   const previousExternalRuntimeSpec = globalThis.__brrrd_external_runtime_spec;
-  globalThis.__brrrd_modules = { fs, path };
   globalThis.__brrrd_turbopack_runtime_root = distDir;
-  globalThis.__brrrd_node_modules_root = path.join(root, "node_modules");
   globalThis.__brrrd_external_runtime_spec =
     "next/dist/compiled/next-server/pages-turbo.runtime.prod.js";
   try {
@@ -784,20 +780,10 @@ module.exports = {
     await dispatch("runtime-file", { headers: { host: "example.test" } }, runtimeFileRes);
     assert.equal(runtimeFileRes.body, "chunk-ok:pages-turbo:source-map-ok:swc-helper-ok");
   } finally {
-    if (previousModules === undefined) {
-      delete globalThis.__brrrd_modules;
-    } else {
-      globalThis.__brrrd_modules = previousModules;
-    }
     if (previousRuntimeRoot === undefined) {
       delete globalThis.__brrrd_turbopack_runtime_root;
     } else {
       globalThis.__brrrd_turbopack_runtime_root = previousRuntimeRoot;
-    }
-    if (previousNodeModulesRoot === undefined) {
-      delete globalThis.__brrrd_node_modules_root;
-    } else {
-      globalThis.__brrrd_node_modules_root = previousNodeModulesRoot;
     }
     if (previousExternalRuntimeSpec === undefined) {
       delete globalThis.__brrrd_external_runtime_spec;
@@ -845,27 +831,11 @@ module.exports = {
     },
   );
 
-  const previousModules = globalThis.__brrrd_modules;
-  const previousNodeModulesRoot = globalThis.__brrrd_node_modules_root;
-  globalThis.__brrrd_modules = { fs, path };
-  globalThis.__brrrd_node_modules_root = path.join(root, "node_modules");
-  try {
-    const { default: dispatch } = await loadNativeBundle(pathToFileURL(bundlePath));
-    const runtimeFileRes = res();
-    await dispatch("runtime-require-resolve", { headers: { host: "example.test" } }, runtimeFileRes);
-    assert.equal(runtimeFileRes.body, "typescript.js:ts-runtime");
-  } finally {
-    if (previousModules === undefined) {
-      delete globalThis.__brrrd_modules;
-    } else {
-      globalThis.__brrrd_modules = previousModules;
-    }
-    if (previousNodeModulesRoot === undefined) {
-      delete globalThis.__brrrd_node_modules_root;
-    } else {
-      globalThis.__brrrd_node_modules_root = previousNodeModulesRoot;
-    }
-  }
+  const { default: dispatch } = await loadNativeBundle(pathToFileURL(bundlePath));
+  const runtimeFileRes = res();
+  await dispatch("runtime-require-resolve", { headers: { host: "example.test" } }, runtimeFileRes);
+  assert.equal(runtimeFileRes.body, "typescript.js:ts-runtime");
+
 });
 
 test("dispatcher bundles the actual Next OpenTelemetry API with its default no-op provider", async () => {
@@ -971,27 +941,11 @@ module.exports = {
     },
   );
 
-  const previousModules = globalThis.__brrrd_modules;
-  const previousNodeModulesRoot = globalThis.__brrrd_node_modules_root;
-  globalThis.__brrrd_modules = { fs, path };
-  globalThis.__brrrd_node_modules_root = path.join(root, "node_modules");
-  try {
-    const { default: dispatch } = await loadNativeBundle(pathToFileURL(bundlePath));
-    const otelRes = res();
-    await dispatch("otel", { headers: { host: "example.test" } }, otelRes);
-    assert.equal(otelRes.body, "real-otel-api:0000000000000042");
-  } finally {
-    if (previousModules === undefined) {
-      delete globalThis.__brrrd_modules;
-    } else {
-      globalThis.__brrrd_modules = previousModules;
-    }
-    if (previousNodeModulesRoot === undefined) {
-      delete globalThis.__brrrd_node_modules_root;
-    } else {
-      globalThis.__brrrd_node_modules_root = previousNodeModulesRoot;
-    }
-  }
+  const { default: dispatch } = await loadNativeBundle(pathToFileURL(bundlePath));
+  const otelRes = res();
+  await dispatch("otel", { headers: { host: "example.test" } }, otelRes);
+  assert.equal(otelRes.body, "real-otel-api:0000000000000042");
+
 });
 
 test('dispatcher selects one owned modern writer and an owned canonical legacy subclass', async () => {

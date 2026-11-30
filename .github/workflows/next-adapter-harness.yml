@@ -3,6 +3,18 @@ name: next-adapter-harness
 on:
   workflow_dispatch:
     inputs:
+      runtimeSourceSha:
+        description: Full protected-main brrrd source SHA that built the native artifact
+        required: true
+        type: string
+      runtimeArtifactId:
+        description: Immutable brrrd native Actions artifact ID
+        required: true
+        type: string
+      runtimeArtifactDigest:
+        description: SHA256 digest of the brrrd Actions artifact (sha256:<64 lowercase hex digits>)
+        required: true
+        type: string
       nextjsRef:
         description: Next.js npm caret range, repo ref, branch, tag, or SHA
         default: ^16.4.6
@@ -19,6 +31,9 @@ on:
           - webpack
           - turbopack
           - next-default
+permissions:
+  contents: read
+
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -84,7 +99,7 @@ jobs:
 
   build:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     env:
       NEXTJS_REF: ${{ github.event.inputs.nextjsRef || '^16.4.6' }}
@@ -94,23 +109,55 @@ jobs:
         with:
           path: adapter
 
-      - name: Check brrrd runtime checkout secret
+      - name: Validate exact brrrd inputs
         env:
-          RUNTIME_REPO_DEPLOY_KEY: ${{ secrets.RUNTIME_REPO_DEPLOY_KEY }}
+          GH_TOKEN: ${{ secrets.RUNTIME_ARTIFACT_READ_TOKEN }}
+          RUNTIME_SHA: ${{ inputs.runtimeSourceSha }}
+          ARTIFACT_ID: ${{ inputs.runtimeArtifactId }}
+          ARTIFACT_DIGEST: ${{ inputs.runtimeArtifactDigest }}
         run: |
-          if [ -z "$RUNTIME_REPO_DEPLOY_KEY" ]; then
-            echo "::error::RUNTIME_REPO_DEPLOY_KEY is required to checkout private burrr-ai/brrrd"
-            exit 1
-          fi
+          [[ "$RUNTIME_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$ARTIFACT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          run_id="$(gh api "repos/burrr-ai/brrrd/actions/artifacts/$ARTIFACT_ID" |
+            jq -er --arg digest "$ARTIFACT_DIGEST" '. | select(.digest == $digest and .expired == false) | .workflow_run.id')"
+          gh api "repos/burrr-ai/brrrd/actions/runs/$run_id" |
+            jq -e --arg sha "$RUNTIME_SHA" '
+              .head_sha == $sha and .head_branch == "main" and .event == "push" and
+              .path == ".github/workflows/trusted-release.yml" and .head_repository.full_name == "burrr-ai/brrrd"' >/dev/null
 
-      - name: Checkout brrrd runtime
+      - name: Checkout exact brrrd source
         uses: actions/checkout@v4
         with:
           repository: burrr-ai/brrrd
+          ref: ${{ inputs.runtimeSourceSha }}
           path: brrrd
           ssh-key: ${{ secrets.RUNTIME_REPO_DEPLOY_KEY }}
           persist-credentials: false
-          submodules: recursive
+
+      - name: Verify and stage the native brrrd CLI
+        working-directory: brrrd
+        env:
+          GH_TOKEN: ${{ secrets.RUNTIME_ARTIFACT_READ_TOKEN }}
+          RUNTIME_SHA: ${{ inputs.runtimeSourceSha }}
+          ARTIFACT_ID: ${{ inputs.runtimeArtifactId }}
+          ARTIFACT_DIGEST: ${{ inputs.runtimeArtifactDigest }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$RUNTIME_SHA"
+          key="$(python3 tools/release/native-artifact.py key)"
+          python3 tools/release/native-artifact.py fetch --trust protected-main \
+            --artifact-id "$ARTIFACT_ID" --digest "$ARTIFACT_DIGEST" --key "$key" \
+            --output "$RUNNER_TEMP/brrrd-native"
+          test "$(jq -er .source_sha "$RUNNER_TEMP/native-selection.json")" = "$RUNTIME_SHA"
+          install -D -m 0755 "$RUNNER_TEMP/brrrd-native/context/bin/brrrd" "$GITHUB_WORKSPACE/native/bin/brrrd"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup pnpm
+        run: npm i -g corepack@0.31 && corepack enable
 
       - name: Resolve Next.js version range
         id: nextjs-ref
@@ -139,32 +186,17 @@ jobs:
           path: nextjs
           fetch-depth: 25
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Setup pnpm
-        run: npm i -g corepack@0.31 && corepack enable
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
       - name: Build and test adapter
         working-directory: adapter
         run: npm install && npm run build && npm test
-
-      - name: Build brrrd runtime
-        working-directory: brrrd
-        run: cargo build -p brrrd --bin brrrd
 
       - name: Install and build Next.js
         working-directory: nextjs
         run: pnpm install && pnpm build && pnpm install
 
-      - name: Install Playwright Chromium
+      - name: Cache Playwright Chromium
         working-directory: nextjs
-        run: pnpm playwright install --with-deps chromium
+        run: pnpm playwright install chromium
 
       - name: Save harness workspace
         uses: actions/cache/save@v4
@@ -172,7 +204,7 @@ jobs:
           path: |
             nextjs
             adapter
-            brrrd
+            native/bin/brrrd
             ~/.cache/ms-playwright
           key: ${{ needs.plan.outputs.cache_key }}
 
@@ -181,7 +213,7 @@ jobs:
     needs:
       - plan
       - build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -198,7 +230,7 @@ jobs:
           path: |
             nextjs
             adapter
-            brrrd
+            native/bin/brrrd
             ~/.cache/ms-playwright
           key: ${{ needs.plan.outputs.cache_key }}
           fail-on-cache-miss: true
@@ -206,10 +238,17 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Setup pnpm
         run: npm i -g corepack@0.31 && corepack enable
+
+      - name: Install Playwright Chromium and runtime libraries
+        working-directory: nextjs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libatomic1 libzstd1
+          pnpm playwright install --with-deps chromium
 
       - name: Make harness scripts executable
         run: chmod +x adapter/scripts/e2e-deploy.sh adapter/scripts/e2e-logs.sh adapter/scripts/e2e-cleanup.sh
@@ -219,7 +258,7 @@ jobs:
         timeout-minutes: 45
         env:
           ADAPTER_DIR: ${{ github.workspace }}/adapter
-          BRRRD_BIN: ${{ github.workspace }}/brrrd/target/debug/brrrd
+          BRRRD_BIN: ${{ github.workspace }}/native/bin/brrrd
           NEXT_TEST_MODE: deploy
           NEXT_E2E_TEST_TIMEOUT: 240000
           NEXT_EXTERNAL_TESTS_FILTERS: test/deploy-tests-manifest.json

@@ -5,6 +5,7 @@ import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
+import { cacheBindingFixture } from './fixtures/cache-binding.mjs'
 
 const require = createRequire(import.meta.url)
 const { createNextBuildModel } = await import('../dist/model.js')
@@ -14,7 +15,6 @@ const { compileRouteTable } = await import('../dist/routing-compiler.js')
 const { default: CacheHandler } = await import('../runtime/cache-handler-legacy.mjs')
 const { getRouteCacheKey } = require('next/dist/server/lib/route-cache-key')
 const directories = []
-const originalDeno = Object.getOwnPropertyDescriptor(globalThis, 'Deno')
 
 function fixture() {
   const projectDir = mkdtempSync(join(tmpdir(), 'brrrd-route-cache-'))
@@ -36,17 +36,7 @@ function seedPage(serverDir, key, html) {
   write(join(serverDir, `${key}.meta`), JSON.stringify({ status: 200, headers: { 'x-seed': 'yes' } }))
 }
 
-function runtimeCacheMiss() {
-  Object.defineProperty(globalThis, 'Deno', { configurable: true, value: { core: { ops: {
-    op_brrrd_cache_get: async () => null,
-    op_brrrd_cache_set: async () => {},
-    op_brrrd_cache_revalidate_tag: async () => {},
-  } } } })
-}
-
 afterEach(() => {
-  if (originalDeno) Object.defineProperty(globalThis, 'Deno', originalDeno)
-  else delete globalThis.Deno
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
@@ -99,8 +89,9 @@ test('reads cold scoped HTML/RSC seeds and preserves legacy paths', async () => 
   const key = getRouteCacheKey('/about', { kind: 'APP_PAGE', sourceRoute: '/(site)/about/page' })
   seedPage(serverDir, key, '<html>about</html>')
   seedPage(join(serverDir, 'app'), '/legacy', '<html>legacy</html>')
-  runtimeCacheMiss()
-  const cache = new CacheHandler({ serverDistDir: serverDir })
+  globalThis.__brrrd_next_cache_tags_manifest = new Map()
+  const { binding: cacheBinding } = cacheBindingFixture()
+  const cache = new CacheHandler({ serverDistDir: serverDir, cacheBinding })
   const entry = await cache.get(key, { kind: 'APP_PAGE' })
   assert.equal(entry.value.html, '<html>about</html>')
   assert.deepEqual(entry.value.rscData, Buffer.from('0:["seed"]'))
@@ -115,8 +106,9 @@ test('preserves PPR segments and postponed state without full RSC for a shell', 
   seedPage(serverDir, key, '<html>shell</html>')
   write(join(serverDir, `${key}.meta`), JSON.stringify({ postponed: 'resume-state', segmentPaths: ['/_tree'] }))
   write(join(serverDir, `${key}.segments/_tree.segment.rsc`), '0:["tree"]')
-  runtimeCacheMiss()
-  const entry = await new CacheHandler({ serverDistDir: serverDir }).get(key, { kind: 'APP_PAGE', isRoutePPREnabled: true })
+  globalThis.__brrrd_next_cache_tags_manifest = new Map()
+  const { binding: cacheBinding } = cacheBindingFixture()
+  const entry = await new CacheHandler({ serverDistDir: serverDir, cacheBinding }).get(key, { kind: 'APP_PAGE', isRoutePPREnabled: true })
   assert.equal(entry.value.postponed, 'resume-state')
   assert.equal(entry.value.rscData, undefined)
   assert.deepEqual(entry.value.segmentData, new Map([['/_tree', Buffer.from('0:["tree"]')]]))
@@ -127,8 +119,9 @@ test('isolates dynamic fallback seeds by source route owner', async () => {
   const owner = { kind: 'APP_PAGE', sourceRoute: '/(app)/posts/[id]/page' }
   seedPage(serverDir, getRouteCacheKey('/posts/[id]', owner), '<html>post shell</html>')
   seedPage(join(serverDir, 'app'), '/[...slug]', '<html>legacy catch-all</html>')
-  runtimeCacheMiss()
-  const cache = new CacheHandler({ serverDistDir: serverDir })
+  globalThis.__brrrd_next_cache_tags_manifest = new Map()
+  const { binding: cacheBinding } = cacheBindingFixture()
+  const cache = new CacheHandler({ serverDistDir: serverDir, cacheBinding })
   assert.equal((await cache.get(getRouteCacheKey('/posts/123', owner), { kind: 'APP_PAGE' })).value.html, '<html>post shell</html>')
   assert.equal(await cache.get(getRouteCacheKey('/posts/123', { ...owner, sourceRoute: '/(other)/posts/[id]/page' }), { kind: 'APP_PAGE' }), null)
 })

@@ -1,8 +1,7 @@
 import { cacheTagPublication, tagMutation } from './cache-tags.mjs';
 
 // Implements the Next.js 16 cacheHandlers interface. This module is imported by
-// both the Next build process and the brrrd isolate, so the default export must
-// be a handler object and must not touch runtime-only Deno ops at module load.
+// the Next build and by workerd. Next expects a handler object as the default export.
 
 const memoryEntries = new Map();
 const memoryTagStates = new Map();
@@ -103,11 +102,7 @@ function isNativeCacheExecution(binding) {
     || globalThis.process?.env?.BRRRD_RUNTIME_ABI === 'workerd-node-v1';
 }
 
-function brrrdOps() {
-  return globalThis.Deno?.core?.ops;
-}
-
-function nowMs() {
+export function nowMs() {
   const perf = globalThis.performance;
   if (
     perf
@@ -117,54 +112,6 @@ function nowMs() {
     return Math.round(perf.timeOrigin + perf.now());
   }
   return Date.now();
-}
-
-// The brrrd host cache can be shared between apps. Keys and tags crossing a
-// brrrd op are scoped to the app's data scope: BRRRD_CACHE_SCOPE when the
-// platform provides a stable app id, otherwise the deployment. Read per call:
-// Next sets NEXT_DEPLOYMENT_ID after this module loads.
-function dataScope() {
-  const env = globalThis.process?.env;
-  const app = env?.BRRRD_CACHE_SCOPE;
-  if (typeof app === "string" && app.trim()) return `app:${app.trim()}`;
-  const deployment = env?.NEXT_DEPLOYMENT_ID;
-  if (typeof deployment === "string" && deployment.trim()) return `deploy:${deployment.trim()}`;
-  return undefined;
-}
-
-function scopeKey(key, scope) {
-  return scope ? `${scope}:${key}` : key;
-}
-
-function scopeTag(tag, scope) {
-  if (!scope || tag.startsWith(`${scope}:`)) return tag;
-  return `${scope}:${tag}`;
-}
-
-function unscopeTags(tags, scope) {
-  if (!scope) return tags || [];
-  const prefix = `${scope}:`;
-  return (tags || []).map((tag) => (tag.startsWith(prefix) ? tag.slice(prefix.length) : tag));
-}
-
-function hasBrrrdCacheOps() {
-  const ops = brrrdOps();
-  return !!(
-    ops
-    && typeof ops.op_brrrd_cache_get === "function"
-    && typeof ops.op_brrrd_cache_set === "function"
-    && typeof ops.op_brrrd_cache_revalidate_tag === "function"
-    && typeof ops.op_brrrd_cache_tag_expiration === "function"
-  );
-}
-
-function hasBrrrdCacheTagStateOps() {
-  const ops = brrrdOps();
-  return !!(
-    hasBrrrdCacheOps()
-    && typeof ops.op_brrrd_cache_update_tag === "function"
-    && typeof ops.op_brrrd_cache_tag_state === "function"
-  );
 }
 
 function streamFromBytes(bytes) {
@@ -259,71 +206,26 @@ async function bytesFromStream(stream) {
   return merged;
 }
 
-function tagStateFromDurations(durations, now) {
-  if (durations) {
-    return {
-      staleAtMs: now,
-      expiredAtMs: durations.expire !== undefined
-        ? now + durations.expire * 1000
-        : 0,
-    };
-  }
-  return { staleAtMs: 0, expiredAtMs: now };
-}
-
-function mergeTagState(current, next) {
-  return {
-    staleAtMs: Math.max(current?.staleAtMs || current?.stale_at_ms || 0, next.staleAtMs || 0),
-    expiredAtMs: Math.max(current?.expiredAtMs || current?.expired_at_ms || 0, next.expiredAtMs || 0),
-  };
-}
-
-function maxMemoryTagState(tags) {
+function maxMemoryTagState(tags, asOf = Infinity) {
   const out = { staleAtMs: 0, expiredAtMs: 0 };
   for (const tag of tags || []) {
     const state = memoryTagStates.get(tag);
     out.staleAtMs = Math.max(out.staleAtMs, state?.staleAtMs || 0);
-    out.expiredAtMs = Math.max(out.expiredAtMs, state?.expiredAtMs || 0);
+    if (state?.expiredAtMs <= asOf) out.expiredAtMs = Math.max(out.expiredAtMs, state.expiredAtMs);
   }
   return out;
 }
 
-async function maxRuntimeTagState(tags, scope) {
-  const ops = brrrdOps();
-  const out = { staleAtMs: 0, expiredAtMs: 0 };
-  const seen = new Set();
-  for (const unscoped of tags || []) {
-    const tag = scopeTag(unscoped, scope);
-    if (seen.has(tag)) continue;
-    seen.add(tag);
-    if (hasBrrrdCacheTagStateOps()) {
-      const state = await ops.op_brrrd_cache_tag_state(tag);
-      out.staleAtMs = Math.max(out.staleAtMs, state?.staleAtMs || state?.stale_at_ms || 0);
-      out.expiredAtMs = Math.max(out.expiredAtMs, state?.expiredAtMs || state?.expired_at_ms || 0);
-    } else {
-      out.expiredAtMs = Math.max(out.expiredAtMs, await ops.op_brrrd_cache_tag_expiration(tag));
-    }
-  }
-  return out;
-}
-
-function updateNextTagsManifest(tags, durations) {
+export function updateBuildTagsManifest(tags, { stale, expired }) {
   const manifest = globalThis.__brrrd_next_cache_tags_manifest;
   if (!manifest || typeof manifest.get !== "function" || typeof manifest.set !== "function") {
     return;
   }
-  const now = nowMs();
-  for (const tag of tags || []) {
-    const existing = manifest.get(tag) || {};
-    if (durations) {
-      const next = { ...existing, stale: now };
-      if (durations.expire !== undefined) {
-        next.expired = now + durations.expire * 1000;
-      }
-      manifest.set(tag, next);
-    } else {
-      manifest.set(tag, { ...existing, expired: now });
-    }
+  for (const tag of tags) {
+    const state = { ...manifest.get(tag) };
+    if (stale !== null) state.stale = stale;
+    if (expired !== null) state.expired = expired;
+    manifest.set(tag, state);
   }
 }
 
@@ -337,19 +239,14 @@ function cacheEntryWithTagState(entry, tagState) {
   return cacheEntryFromStored(entry);
 }
 
-function memoryTagStateForEntry(entry, softTags) {
-  return maxMemoryTagState([
-    ...(entry.tags || []),
-    ...(softTags || []),
-  ]);
+function memoryTagStateForEntry(entry, softTags, now) {
+  return maxMemoryTagState([...entry.tags, ...(softTags || [])], now);
 }
 
-function isMemoryEntryExpired(entry, softTags) {
-  const now = nowMs();
+function isMemoryEntryExpired(entry, tagState, now) {
   if (entry.expire > 0 && now > entry.timestamp + entry.expire * 1000) return true;
   if (entry.revalidate > 0 && now > entry.timestamp + entry.revalidate * 1000) return true;
-  const tagState = memoryTagStateForEntry(entry, softTags);
-  return tagState.expiredAtMs <= now && tagState.expiredAtMs > entry.timestamp;
+  return tagState.expiredAtMs > entry.timestamp;
 }
 
 function cacheEntryFromStored(stored) {
@@ -387,49 +284,25 @@ class BrrrdCacheHandler {
         publication.hydrate(hit?.tag_states, order);
         if (!hit) return undefined;
         const stored = decodeStoredEntry(hit.value, hit.tags || [], nowMs() - Math.floor((hit.age_secs || 0) * 1000));
-        const state = await nativeTagState(native, [...stored.tags, ...(softTags || [])]);
-        if (state.expiredAtMs <= nowMs() && state.expiredAtMs > stored.timestamp) return undefined;
+        const state = await nativeTagState(native, [...stored.tags, ...(softTags || [])], nowMs);
+        if (state.expiredAtMs > stored.timestamp) return undefined;
         return cacheEntryWithTagState(stored, state);
       });
       return read.value;
     }
-    const ops = brrrdOps();
-    if (!hasBrrrdCacheOps()) {
-      const entry = memoryEntries.get(cacheKey);
-      if (!entry || isMemoryEntryExpired(entry, softTags)) return undefined;
-      return cacheEntryWithTagState(entry, memoryTagStateForEntry(entry, softTags));
-    }
-
-    const scope = dataScope();
-    const res = await ops.op_brrrd_cache_get(scopeKey(cacheKey, scope));
-    if (!res) return undefined;
-    if (res.is_expired) return undefined;
-
-    const timestamp = nowMs() - Math.floor((res.age_secs || 0) * 1000);
-    const stored = decodeStoredEntry(res.value, unscopeTags(res.tags, scope), timestamp);
-    const tagState = await maxRuntimeTagState([
-      ...(stored.tags || []),
-      ...(softTags || []),
-    ], scope);
+    const entry = memoryEntries.get(cacheKey);
+    if (!entry) return undefined;
     const now = nowMs();
-    if (tagState.expiredAtMs <= now && tagState.expiredAtMs > stored.timestamp) {
-      return undefined;
-    }
-    return {
-      value: streamFromBytes(stored.bytes),
-      tags: stored.tags || [],
-      stale: stored.stale,
-      timestamp: stored.timestamp,
-      expire: stored.expire,
-      revalidate: tagState.staleAtMs > stored.timestamp
-        ? -1
-        : stored.revalidate,
-    };
+    const state = memoryTagStateForEntry(entry, softTags, now);
+    if (isMemoryEntryExpired(entry, state, now)) return undefined;
+    return cacheEntryWithTagState(entry, state);
   }
 
   async set(cacheKey, pendingEntry) {
+    const isNative = isNativeCacheExecution(this.binding);
     const setPromise = (async () => {
       const entry = await pendingEntry;
+      const native = isNative ? await nativeCacheBinding(this.binding) : undefined;
       const bytes = await bytesFromStream(cloneCacheEntryForStorage(entry));
       const stored = {
         bytes,
@@ -440,32 +313,19 @@ class BrrrdCacheHandler {
         revalidate: entry.revalidate,
       };
 
-      const native = await nativeCacheBinding(this.binding);
       if (native) {
         await degradedCacheWrite(() => native.set(cacheKey, encodeStoredEntry(stored, bytes), stored.tags,
           stored.revalidate || 0));
         return;
       }
-      const ops = brrrdOps();
-      if (!hasBrrrdCacheOps()) {
-        memoryEntries.set(cacheKey, stored);
-        return;
-      }
-
-      const scope = dataScope();
-      await ops.op_brrrd_cache_set(
-        scopeKey(cacheKey, scope),
-        encodeStoredEntry(stored, bytes),
-        stored.tags.map((tag) => scopeTag(tag, scope)),
-        stored.revalidate || 0,
-      );
+      memoryEntries.set(cacheKey, stored);
     })();
-    if (isNativeCacheExecution(this.binding)) return setPromise;
+    if (isNative) return setPromise;
     buildPendingSets.set(cacheKey, setPromise);
     try {
       await setPromise;
     } finally {
-      buildPendingSets.delete(cacheKey);
+      if (buildPendingSets.get(cacheKey) === setPromise) buildPendingSets.delete(cacheKey);
     }
   }
 
@@ -486,26 +346,20 @@ class BrrrdCacheHandler {
         return Infinity;
       }
     }
-    if (hasBrrrdCacheOps()) {
-      return (await maxRuntimeTagState(tags, dataScope())).expiredAtMs;
-    }
     return maxMemoryTagState(tags).expiredAtMs;
   }
 
   async updateTags(tags, durations) {
+    const mutation = tagMutation(durations, nowMs());
     const native = await nativeCacheBinding(this.binding);
-    if (native) return cacheTagPublication().update(native, tags, tagMutation(durations, nowMs()));
-    updateNextTagsManifest(tags, durations);
-    const now = nowMs();
-    const state = tagStateFromDurations(durations, now);
+    if (native) return cacheTagPublication().update(native, tags, mutation);
+    updateBuildTagsManifest(tags, mutation);
     for (const tag of tags) {
-      memoryTagStates.set(tag, mergeTagState(memoryTagStates.get(tag), state));
-      const ops = brrrdOps();
-      if (hasBrrrdCacheTagStateOps()) {
-        await ops.op_brrrd_cache_update_tag(scopeTag(tag, dataScope()), state.staleAtMs, state.expiredAtMs);
-      } else if (hasBrrrdCacheOps() && state.expiredAtMs > 0) {
-        await ops.op_brrrd_cache_revalidate_tag(scopeTag(tag, dataScope()));
-      }
+      const previous = memoryTagStates.get(tag);
+      memoryTagStates.set(tag, {
+        staleAtMs: mutation.stale ?? previous?.staleAtMs ?? 0,
+        expiredAtMs: mutation.expired ?? previous?.expiredAtMs ?? 0,
+      });
     }
   }
 }
@@ -589,12 +443,12 @@ export async function nativeCacheBinding(binding) {
   // Next's build/edge scanner must leave this native-only built-in to workerd.
   const workersModule = 'cloudflare:workers';
   const { env } = await import(/* webpackIgnore: true */ workersModule);
-  return createCacheBinding(env.BRRRD_CACHE);
+  return createCacheBinding(env?.BRRRD_CACHE);
 }
 
 // One native read for every tag of an entry: the ledger answers them together,
 // in request order, from one read point.
-export async function nativeTagState(cache, tags) {
+export async function nativeTagState(cache, tags, expirationCutoff) {
   const publication = cacheTagPublication();
   // recordedExpiredAtMs leaves out tags whose only expiry is the ledger start.
   const result = { staleAtMs: 0, expiredAtMs: 0, recordedExpiredAtMs: 0 };
@@ -611,11 +465,16 @@ export async function nativeTagState(cache, tags) {
     }
   });
   publication.hydrate(snapshots, order);
+  // Eligibility checks only consider elapsed expirations. A future expiry on
+  // one tag must not mask an already-expired tag on the same entry.
+  const asOf = expirationCutoff?.() ?? Infinity;
   for (const tag of unique) {
     const published = publication.read(tag);
     result.staleAtMs = Math.max(result.staleAtMs, published.stale);
-    result.expiredAtMs = Math.max(result.expiredAtMs, published.expired);
-    if (published.recorded) result.recordedExpiredAtMs = Math.max(result.recordedExpiredAtMs, published.expired);
+    if (published.expired <= asOf) {
+      result.expiredAtMs = Math.max(result.expiredAtMs, published.expired);
+      if (published.recorded) result.recordedExpiredAtMs = Math.max(result.recordedExpiredAtMs, published.expired);
+    }
   }
   return result;
 }

@@ -1,4 +1,12 @@
-import { nativeCacheBinding, nativeTagState, createOwnedLegacyCacheHandler, degradedCacheRead, degradedCacheWrite } from './cache-handler.mjs';
+import {
+  createOwnedLegacyCacheHandler,
+  degradedCacheRead,
+  degradedCacheWrite,
+  nativeCacheBinding,
+  nativeTagState,
+  nowMs,
+  updateBuildTagsManifest,
+} from './cache-handler.mjs';
 import { cacheTagPublication, tagMutation } from './cache-tags.mjs';
 
 // A-6: Polyfill for the CacheHandler interface of Next.js's legacy IncrementalCache.
@@ -30,39 +38,12 @@ const memoryEntries = new Map();
 const memoryTagTimestamps = new Map();
 const appPageTemplateCache = new Map();
 
-function nodeBuiltin(name) {
-  const getBuiltinModule = globalThis.process?.getBuiltinModule;
-  if (typeof getBuiltinModule === "function") {
-    // Next's Edge Runtime exposes `process.getBuiltinModule` but throws
-    // "A Node.js API is used (process.getBuiltinModule) ... not supported in
-    // the Edge Runtime" when it is called. Swallow that and fall through to the
-    // brrrd module registry / explicit error rather than crashing the handler.
-    try {
-      const mod = getBuiltinModule(name);
-      if (mod) return mod;
-    } catch {
-      // Edge Runtime: fall through.
-    }
-  }
-
-  const modules = globalThis.__brrrd_modules;
-  if (modules) {
-    const bareName = String(name).startsWith("node:")
-      ? String(name).slice("node:".length)
-      : String(name);
-    const mod = modules[name] || modules[`node:${bareName}`] || modules[bareName];
-    if (mod) return mod.default !== undefined ? mod.default : mod;
-  }
-
-  throw new Error(`Node builtin ${name} is not available in this runtime`);
-}
-
 function nodeFs() {
-  return nodeBuiltin("node:fs");
+  return process.getBuiltinModule("node:fs");
 }
 
 function nodePath() {
-  return nodeBuiltin("node:path");
+  return process.getBuiltinModule("node:path");
 }
 
 // JSON.stringify replacer. We must inspect the original value via `this[key]` before
@@ -96,105 +77,8 @@ function decodeReviver(_key, value) {
   return value;
 }
 
-function brrrdOps() {
-  return globalThis.Deno?.core?.ops;
-}
-
-function nowMs() {
-  const perf = globalThis.performance;
-  if (
-    perf
-    && typeof perf.now === "function"
-    && typeof perf.timeOrigin === "number"
-  ) {
-    return Math.round(perf.timeOrigin + perf.now());
-  }
-  return Date.now();
-}
-
-function hasBrrrdCacheOps() {
-  const ops = brrrdOps();
-  return !!(
-    ops
-    && typeof ops.op_brrrd_cache_get === "function"
-    && typeof ops.op_brrrd_cache_set === "function"
-    && typeof ops.op_brrrd_cache_revalidate_tag === "function"
-  );
-}
-
 function isExpired(entry) {
   return entry.expiresAt > 0 && nowMs() > entry.expiresAt;
-}
-
-// The brrrd host cache outlives a deployment and can be shared between apps.
-// Response-cache entries (APP_PAGE / APP_ROUTE / PAGES) reference one build's
-// chunks, so they are scoped to the deployment. Unscoped, an entry written by
-// another build or another app keeps winning over this build's prerender and
-// serves HTML whose CSS/JS do not exist here.
-//
-// Fetch entries and tags are scoped to the app's data scope: BRRRD_CACHE_SCOPE
-// when the platform provides a stable app id, otherwise the deployment. Then
-// another app neither reads this app's data cache nor invalidates its tags,
-// and every entry a deployment can read is reached by its own revalidateTag.
-//
-// Scope by deploymentId before BUILD_ID. With `deploymentId` set and no
-// `generateBuildId`, Next writes the constant `build-TfctsWXpff2fKS` to
-// BUILD_ID, so BUILD_ID alone would not tell builds or apps apart.
-function readDeploymentScope(serverDistDir) {
-  if (!serverDistDir) return undefined;
-  let path;
-  try {
-    path = nodePath();
-  } catch {
-    return undefined;
-  }
-  const distDir = path.join(serverDistDir, "..");
-  try {
-    const files = JSON.parse(nodeFs().readFileSync(path.join(distDir, "required-server-files.json"), "utf8"));
-    const id = typeof files?.config?.deploymentId === "string" ? files.config.deploymentId.trim() : "";
-    if (id) return `deploy:${id}`;
-  } catch {
-    // fall through to BUILD_ID
-  }
-  try {
-    const id = String(nodeFs().readFileSync(path.join(distDir, "BUILD_ID"), "utf8")).trim();
-    return id ? `build:${id}` : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function explicitAppScope() {
-  const value = globalThis.process?.env?.BRRRD_CACHE_SCOPE;
-  return typeof value === "string" && value.trim() ? `app:${value.trim()}` : undefined;
-}
-
-function readCacheScopes(serverDistDir) {
-  const app = explicitAppScope();
-  const deployment = readDeploymentScope(serverDistDir);
-  return { app, deployment, data: app ?? deployment };
-}
-
-function hostCacheKey(cacheKey, scopes, isFetch) {
-  const prefix = (isFetch ? [scopes?.data] : [scopes?.app, scopes?.deployment])
-    .filter(Boolean)
-    .join(":");
-  return prefix ? `${prefix}:${cacheKey}` : cacheKey;
-}
-
-function scopeTag(tag, scope) {
-  if (!scope || tag.startsWith(`${scope}:`)) return tag;
-  return `${scope}:${tag}`;
-}
-
-function scopeTags(tags, scope) {
-  return (tags || []).map((tag) => scopeTag(tag, scope));
-}
-
-function unscopeTags(tags, scope) {
-  if (!scope) return tags || [];
-  const prefix = `${scope}:`;
-  return (tags || []).map((tag) => (tag.startsWith(prefix) ? tag.slice(prefix.length) : tag));
 }
 
 function maxMemoryTagTimestamp(tags) {
@@ -326,39 +210,6 @@ function isInvalidatedByMemoryTags(parsed, entry, ctx) {
 
 function shouldFilterEntryByTags(parsed) {
   return parsed?.value?.kind === "FETCH";
-}
-
-async function maxRuntimeTagExpiration(tags, scope) {
-  const op = brrrdOps()?.op_brrrd_cache_tag_expiration;
-  if (typeof op !== "function") return 0;
-  let max = 0;
-  const seen = new Set();
-  for (const tag of tags || []) {
-    if (seen.has(tag)) continue;
-    seen.add(tag);
-    max = Math.max(max, await op(scopeTag(tag, scope)));
-  }
-  return max;
-}
-
-function updateNextTagsManifest(tags, durations) {
-  const manifest = globalThis.__brrrd_next_cache_tags_manifest;
-  if (!manifest || typeof manifest.get !== "function" || typeof manifest.set !== "function") {
-    return;
-  }
-  const now = nowMs();
-  for (const tag of tags || []) {
-    const existing = manifest.get(tag) || {};
-    if (durations) {
-      const next = { ...existing, stale: now };
-      if (durations.expire !== undefined) {
-        next.expired = now + durations.expire * 1000;
-      }
-      manifest.set(tag, next);
-    } else {
-      manifest.set(tag, { ...existing, expired: now });
-    }
-  }
 }
 
 function readJsonIfExists(filePath) {
@@ -819,24 +670,6 @@ class BrrrdLegacyCacheHandler {
     this.serverDistDir = ctx.serverDistDir;
   }
 
-  // Read lazily for the same edge-safety reason as `path`; without a scope the
-  // keys and tags stay unscoped, as before.
-  get cacheScopes() {
-    if (this._cacheScopes === undefined) this._cacheScopes = readCacheScopes(this.serverDistDir);
-    return this._cacheScopes;
-  }
-
-  // `node:path`, resolved lazily. This handler is also constructed inside Next's
-  // Edge Runtime IncrementalCache (e.g. `next dev` edge routes), where resolving
-  // a Node builtin throws; resolving eagerly in the constructor crashed it. The
-  // disk-backed code paths that read `this.path` never run in the edge handler
-  // (it falls back to brrrd ops / in-memory), so deferring the resolution keeps
-  // construction edge-safe while node deployments are unchanged.
-  get path() {
-    if (this._path === undefined) this._path = nodePath();
-    return this._path;
-  }
-
   async get(cacheKey, ctx) {
     const native = await nativeCacheBinding(this.binding);
     if (native) {
@@ -860,107 +693,62 @@ class BrrrdLegacyCacheHandler {
         }
         // Include disk fallbacks and page entries: path tags must not resurrect a
         // prerender after invalidation just because SQLite has no page row yet.
-        const state = await nativeTagState(native, tagsForInvalidation(parsed, reconciled.tags, ctx));
+        const state = await nativeTagState(native, tagsForInvalidation(parsed, reconciled.tags, ctx), nowMs);
         const expiredAtMs = !hit && freshRenderCannotReplace(cacheKey)
           ? state.recordedExpiredAtMs : state.expiredAtMs;
-        if (expiredAtMs > 0 && expiredAtMs <= nowMs()
-          && entryLastModified(parsed) <= expiredAtMs) return null;
+        if (expiredAtMs > 0 && entryLastModified(parsed) <= expiredAtMs) return null;
         return parsed;
       });
       return read.degraded ? null : read.value;
     }
-    const ops = brrrdOps();
-    if (!hasBrrrdCacheOps()) {
-      const entry = memoryEntries.get(cacheKey);
-      if (entry && !isExpired(entry)) {
-        try {
-          const parsed = JSON.parse(entry.text, decodeReviver);
-          const reconciled = reconcileFetchTags(parsed, entry.tags, ctx);
-          if (reconciled.changed) {
-            entry.tags = reconciled.tags;
-            entry.text = JSON.stringify(parsed, encodeReplacer);
-            await writeBuildDiskEntry(
-              this.fs,
-              this.path,
-              this.serverDistDir,
-              cacheKey,
-              parsed.value,
-              { ...ctx, fetchCache: true, tags: reconciled.tags },
-              this.flushToDisk,
-            );
-          }
-          return isInvalidatedByMemoryTags(parsed, entry, ctx) ? null : parsed;
-        } catch {
-          return null;
-        }
-      }
-      if (entry) {
-        memoryEntries.delete(cacheKey);
-      }
-      const diskEntry = await readBuildDiskEntry(
-        this.fs,
-        this.path,
-        this.serverDistDir,
-        cacheKey,
-        ctx,
-        this.flushToDisk,
-      );
-      if (!diskEntry) return null;
-      const reconciled = reconcileFetchTags(diskEntry, parsedStoredTags(diskEntry), ctx);
-      if (reconciled.changed) {
-        await writeBuildDiskEntry(
-          this.fs,
-          this.path,
-          this.serverDistDir,
-          cacheKey,
-          diskEntry.value,
-          { ...ctx, fetchCache: true, tags: reconciled.tags },
-          this.flushToDisk,
-        );
-      }
-      return diskEntry;
-    }
-
-    const scopes = this.cacheScopes;
-    const hostKey = hostCacheKey(cacheKey, scopes, ctx?.kind === "FETCH");
-    const res = await ops.op_brrrd_cache_get(hostKey);
-    if (!res) {
-      return readDiskAppPageEntry(this.serverDistDir, cacheKey, ctx);
-    }
-    if (res.is_expired) return null;
-    try {
-      const valueBuf = res.value instanceof Uint8Array
-        ? res.value
-        : new Uint8Array(res.value);
-      const text = new TextDecoder().decode(valueBuf);
-      const parsed = JSON.parse(text, decodeReviver);
-      if (shouldFilterEntryByTags(parsed)) {
-        const reconciled = reconcileFetchTags(
-          parsed,
-          parsedStoredTags(parsed, unscopeTags(res.tags, scopes.data)),
-          ctx,
-        );
+    const entry = memoryEntries.get(cacheKey);
+    if (entry && !isExpired(entry)) {
+      try {
+        const parsed = JSON.parse(entry.text, decodeReviver);
+        const reconciled = reconcileFetchTags(parsed, entry.tags, ctx);
         if (reconciled.changed) {
-          const nextText = JSON.stringify(parsed, encodeReplacer);
-          await ops.op_brrrd_cache_set(
-            hostKey,
-            new TextEncoder().encode(nextText),
-            scopeTags(reconciled.tags, scopes.data),
-            parsed.value?.revalidate || 0,
+          entry.tags = reconciled.tags;
+          entry.text = JSON.stringify(parsed, encodeReplacer);
+          await writeBuildDiskEntry(
+            this.fs,
+            this.fs && nodePath(),
+            this.serverDistDir,
+            cacheKey,
+            parsed.value,
+            { ...ctx, fetchCache: true, tags: reconciled.tags },
+            this.flushToDisk,
           );
         }
-        const invalidatedAt = await maxRuntimeTagExpiration(
-          tagsForInvalidation(parsed, reconciled.tags, ctx),
-          scopes.data,
-        );
-        if (invalidatedAt > 0 && entryLastModified(parsed) <= invalidatedAt) {
-          return null;
-        }
+        return isInvalidatedByMemoryTags(parsed, entry, ctx) ? null : parsed;
+      } catch {
+        return null;
       }
-      return parsed; // { lastModified, age?, cacheState?, value }
-    } catch (_e) {
-      return null;
     }
+    if (entry) {
+      memoryEntries.delete(cacheKey);
+    }
+    const diskEntry = await readBuildDiskEntry(
+      this.fs,
+      this.fs && nodePath(),
+      this.serverDistDir,
+      cacheKey,
+      ctx,
+      this.flushToDisk,
+    );
+    if (!diskEntry) return null;
+    const reconciled = reconcileFetchTags(diskEntry, parsedStoredTags(diskEntry), ctx);
+    if (reconciled.changed) {
+      await writeBuildDiskEntry(
+        this.fs,
+        this.fs && nodePath(),
+        this.serverDistDir,
+        cacheKey,
+        diskEntry.value,
+        { ...ctx, fetchCache: true, tags: reconciled.tags },
+        this.flushToDisk,
+      );
+    }
+    return diskEntry;
   }
 
   async set(cacheKey, data, ctx) {
@@ -969,56 +757,37 @@ class BrrrdLegacyCacheHandler {
       value: data,
     };
     const text = JSON.stringify(payload, encodeReplacer);
-    const bytes = new TextEncoder().encode(text);
     const tags = cacheValueTags(data, ctx);
     const ttl = (ctx && typeof ctx.revalidate === "number") ? ctx.revalidate : 0;
     const native = await nativeCacheBinding(this.binding);
     // Next owns page staleness and SWR. The backend must retain stale HTML/RSC
     // until Next replaces it; a hard TTL would turn expiry into a cache miss.
-    if (native) return degradedCacheWrite(() => native.set(cacheKey, bytes, tags,
+    if (native) return degradedCacheWrite(() => native.set(cacheKey, new TextEncoder().encode(text), tags,
       data?.kind === "APP_PAGE" || data?.kind === "APP_ROUTE" ? 0 : ttl));
-    const ops = brrrdOps();
-    if (!hasBrrrdCacheOps()) {
-      memoryEntries.set(cacheKey, {
-        text,
-        tags,
-        expiresAt: ttl > 0 ? nowMs() + ttl * 1000 : 0,
-      });
-      await writeBuildDiskEntry(
-        this.fs,
-        this.path,
-        this.serverDistDir,
-        cacheKey,
-        data,
-        ctx,
-        this.flushToDisk,
-      );
-      return;
-    }
-    const isFetch = data?.kind === "FETCH" || !!ctx?.fetchCache;
-    const scopes = this.cacheScopes;
-    await ops.op_brrrd_cache_set(
-      hostCacheKey(cacheKey, scopes, isFetch),
-      bytes,
-      scopeTags(tags, scopes.data),
-      ttl,
+    memoryEntries.set(cacheKey, {
+      text,
+      tags,
+      expiresAt: ttl > 0 ? nowMs() + ttl * 1000 : 0,
+    });
+    await writeBuildDiskEntry(
+      this.fs,
+      this.fs && nodePath(),
+      this.serverDistDir,
+      cacheKey,
+      data,
+      ctx,
+      this.flushToDisk,
     );
   }
 
-  async revalidateTag(tags, _durations) {
-    const arr = Array.isArray(tags) ? tags : [tags];
+  async revalidateTag(tags, durations) {
+    const keys = Array.isArray(tags) ? tags : [tags];
+    const now = nowMs();
+    const mutation = tagMutation(durations, now);
     const native = await nativeCacheBinding(this.binding);
-    if (native) return cacheTagPublication().update(native, arr, tagMutation(_durations, nowMs()));
-    updateNextTagsManifest(arr, _durations);
-    const timestamp = nowMs();
-    for (const tag of arr) memoryTagTimestamps.set(tag, timestamp);
-    const ops = brrrdOps();
-    for (const tag of arr) {
-      if (!hasBrrrdCacheOps()) {
-        continue;
-      }
-      await ops.op_brrrd_cache_revalidate_tag(scopeTag(tag, this.cacheScopes.data));
-    }
+    if (native) return cacheTagPublication().update(native, keys, mutation);
+    updateBuildTagsManifest(keys, mutation);
+    for (const tag of keys) memoryTagTimestamps.set(tag, now);
   }
 
   resetRequestCache() {

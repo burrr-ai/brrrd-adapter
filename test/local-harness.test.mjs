@@ -11,6 +11,7 @@ import {
   harnessEnv,
   parseArgs,
   removeGeneratedResultFiles,
+  resolveExecutable,
   resolveNodeRunner,
 } from "../scripts/local-harness.mjs";
 
@@ -65,6 +66,16 @@ test("parseArgs supports fixture mode with explicit local paths", () => {
   assert.equal(options.artifactsDir, "/tmp/artifacts");
   assert.equal(options.timeoutMs, "12345");
   assert.equal(options.cleanResults, false);
+});
+
+test("local harness requires an explicit native CLI path and rejects directories", (t) => {
+  const dir = tempDir("brrrd-explicit-cli-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, "brrrd");
+  fs.writeFileSync(bin, "#!/bin/sh\n", { mode: 0o755 });
+  assert.throws(() => resolveExecutable(parseArgs(["group"], { BRRD_BIN: bin })), /set BRRRD_BIN/);
+  assert.throws(() => resolveExecutable({ brrrdBin: dir }), /not a file/);
+  assert.equal(resolveExecutable(parseArgs(["group"], { BRRRD_BIN: bin })), bin);
 });
 
 test("parseArgs enables explicit result cleanup for serial harness runs", () => {

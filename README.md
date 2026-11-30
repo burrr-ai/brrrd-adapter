@@ -178,21 +178,17 @@ official adapter harness:
 - `scripts/e2e-cleanup.sh`
 - `.github/workflows/next-adapter-harness.yml`
 
-The first workflow target is a local `brrrd <dist/brrrd>` deploy harness, not
-fleet/AWS. The workflow is manual-only until its private runtime checkout is
-requalified; it defaults to a small `1/64` deploy-test shard with
-`IS_WEBPACK_TEST=1` until early failures are classified. The workflow also has an
-explicit bundler input: `webpack`, `turbopack`, or `next-default`. This matters
-because current Next canary defaults an unqualified `next build` to Turbopack.
-Set `ADAPTER_DIR` to this checkout and `BRRRD_BIN` to a built brrrd runtime
-binary when running the scripts manually. Current official-suite coverage is
-tracked in `docs/next-official-harness-matrix.md`.
+The manual workflow runs the official deploy suite against `brrrd <dist/brrrd>`.
+It defaults to shard `1/64` and accepts `webpack`, `turbopack`, or `next-default`.
+Local runs require the native CLI path via `--brrrd-bin` or `BRRRD_BIN`.
+When calling the deploy script directly, also set `ADAPTER_DIR` to this checkout.
+Current official-suite coverage is tracked in `docs/next-official-harness-matrix.md`.
 
-The GitHub workflow checks out the private `burrr-ai/brrrd` runtime repo through
-the `RUNTIME_REPO_DEPLOY_KEY` secret. Use a read-only deploy key on the runtime
-repo rather than a broad personal token. Restore a schedule only after a manual
-run reaches and completes the intended harness signal.
-
+For a workflow run, supply the brrrd producer's full protected-main commit SHA,
+native Actions artifact ID, and archive digest. The workflow verifies producer
+provenance and bundle checksums before staging the Linux ARM64 CLI. It needs
+`RUNTIME_REPO_DEPLOY_KEY` for read-only source checkout and
+`RUNTIME_ARTIFACT_READ_TOKEN` with Actions read access to `burrr-ai/brrrd`.
 
 ## Native cache request lifetime
 

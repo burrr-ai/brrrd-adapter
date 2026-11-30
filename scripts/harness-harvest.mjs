@@ -40,7 +40,7 @@ Options:
   --list-timeout-ms <ms> Per-group fixture discovery timeout. Default: 300000.
   --slow-ms <ms>         Mark targets slower than this as slow. Default: 600000.
   --next-dir <path>      Next.js checkout path, forwarded to local-harness.
-  --brrrd-bin <path>     brrrd binary path, forwarded to local-harness.
+  --brrrd-bin <path>     Required native brrrd CLI path (or set BRRRD_BIN).
   --node-version <ver>   Node version for Next tests, forwarded to local-harness.
   --artifacts-dir <dir>  Artifact root. Default: ../.brrrd-local-harness.
   --ledger-file <path>   Append/update persistent failure ledger. Default: docs/next-harness-failure-ledger.jsonl.
@@ -90,7 +90,7 @@ export function parseArgs(argv, env = process.env) {
     listTimeoutMs: env.BRRRD_HARVEST_LIST_TIMEOUT_MS || "300000",
     slowMs: env.BRRRD_HARVEST_SLOW_MS || "600000",
     nextDir: env.NEXT_DIR || env.NEXTJS_DIR || null,
-    brrrdBin: env.BRRRD_BIN || env.BRRD_BIN || null,
+    brrrdBin: env.BRRRD_BIN || null,
     nodeVersion: env.BRRRD_HARNESS_NODE_VERSION || env.BRRRD_LOCAL_HARNESS_NODE_VERSION || null,
     artifactsDir: env.BRRRD_HARNESS_ARTIFACTS_DIR || env.BRRD_HARNESS_ARTIFACTS_DIR || null,
     ledgerFile: env.BRRRD_HARVEST_LEDGER_FILE || defaultLedgerFile,
@@ -1044,7 +1044,7 @@ function runTarget(target, options, harvestDir) {
       args.push("--concurrency", String(options.concurrency));
     }
     if (options.nextDir) args.push("--next-dir", options.nextDir);
-    if (options.brrrdBin) args.push("--brrrd-bin", options.brrrdBin);
+    args.push("--brrrd-bin", options.brrrdBin);
     if (options.nodeVersion) args.push("--node-version", options.nodeVersion);
     if (options.captureContext) args.push("--capture-context");
     const child = spawn(process.execPath, args, {
@@ -1329,6 +1329,7 @@ function signalExitCode(signal) {
 }
 
 export async function runHarvest(options) {
+  options = { ...options, brrrdBin: resolveExecutable(options) };
   const root = path.resolve(options.artifactsDir || defaultArtifactsRoot);
   const harvestDir = path.join(root, `${timestamp()}-${sanitizeLabel(options.name)}`);
   if (!options.dryRun || options.expandFixtures) {

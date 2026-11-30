@@ -15,12 +15,6 @@ const defaultNextDirCandidates = [
   "/Users/ggm/work/nextjs",
 ].filter(Boolean);
 
-const defaultBrrrdBinCandidates = [
-  process.env.BRRRD_BIN,
-  "/Users/ggm/work/brrrd/target/debug/brrrd",
-  "/Users/ggm/work/brrrd/target/release/brrrd",
-].filter(Boolean);
-
 function usage() {
   return `Usage:
   npm run harness:fixture -- --fixture test/e2e/path/to/test.ts [options]
@@ -30,7 +24,7 @@ function usage() {
 
 Options:
   --next-dir <path>      Next.js checkout path. Default: NEXT_DIR, NEXTJS_DIR, /Users/ggm/work/next.js, /Users/ggm/work/nextjs.
-  --brrrd-bin <path>     brrrd binary path. Default: BRRRD_BIN or /Users/ggm/work/brrrd/target/debug/brrrd.
+  --brrrd-bin <path>     Required native brrrd CLI path (or set BRRRD_BIN).
   --bundler <name>       webpack, turbopack, or next-default. Default: webpack.
   --node-version <ver>   Node version for Next tests. Default: Next checkout .node-version; use "current" to disable.
   --fixture <path>       Next fixture test file path, relative to next-dir or absolute.
@@ -66,7 +60,7 @@ export function parseArgs(argv, env = process.env) {
   const options = {
     mode,
     nextDir: env.NEXT_DIR || env.NEXTJS_DIR || null,
-    brrrdBin: env.BRRRD_BIN || env.BRRD_BIN || null,
+    brrrdBin: env.BRRRD_BIN || null,
     bundler: "webpack",
     nodeVersion: env.BRRRD_HARNESS_NODE_VERSION || env.BRRRD_LOCAL_HARNESS_NODE_VERSION || null,
     fixture: null,
@@ -183,20 +177,17 @@ export function parseArgs(argv, env = process.env) {
   return options;
 }
 
-function firstExistingFile(candidates) {
-  return candidates.find((candidate) => candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile());
-}
-
 function firstExistingDir(candidates) {
   return candidates.find((candidate) => candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory());
 }
 
 export function resolveExecutable(options) {
-  const brrrdBin = options.brrrdBin
-    ? path.resolve(options.brrrdBin)
-    : firstExistingFile(defaultBrrrdBinCandidates);
-  if (!brrrdBin) {
-    throw new Error("brrrd binary not found. Pass --brrrd-bin or set BRRRD_BIN.");
+  if (!options.brrrdBin) {
+    throw new Error("Pass --brrrd-bin or set BRRRD_BIN to the native brrrd CLI path.");
+  }
+  const brrrdBin = path.resolve(options.brrrdBin);
+  if (!fs.statSync(brrrdBin, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Native brrrd CLI is not a file: ${brrrdBin}`);
   }
   fs.accessSync(brrrdBin, fs.constants.X_OK);
   return brrrdBin;
@@ -524,8 +515,8 @@ function runProcess(invocation, env, timeoutMs, logFiles = {}) {
 }
 
 export async function runHarness(options) {
-  const nextDir = resolveNextDir(options);
   const brrrdBin = resolveExecutable(options);
+  const nextDir = resolveNextDir(options);
   const artifactsDir = artifactRunDir(options);
   fs.mkdirSync(artifactsDir, { recursive: true });
   const resultFileCleanup = options.cleanResults
