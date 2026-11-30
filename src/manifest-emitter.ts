@@ -119,10 +119,14 @@ export function writeManifest(
   middleware?: BrrrdMiddleware,
   pprPages: string[] = [],
   preview?: BrrrdPreviewConfig | null,
+  wasmModules: string[] = [],
 ): void {
   const manifest: BrrrdManifest = {
     schemaVersion: 6,
-    execution: { abi: "workerd-node-v1" },
+    execution: {
+      abi: "workerd-node-v1",
+      ...(wasmModules.length ? { wasmModulesV1: wasmModules } : {}),
+    },
     build: {
       buildId: model.buildId,
       deploymentId: deploymentId(),

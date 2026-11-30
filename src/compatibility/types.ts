@@ -8,7 +8,7 @@ export type CompatibilityTracedOutput = {
 
 export type CompatibilityPolicy = {
   name: string;
-  plugins(ctx: BuildContext): Plugin[];
+  plugins(ctx: BuildContext, wasmModules: Map<string, string>): Plugin[];
   afterBundle?(ctx: BuildContext, metafile: Metafile | undefined): void;
   shouldIgnoreNativeAsset?(
     assetPath: string,

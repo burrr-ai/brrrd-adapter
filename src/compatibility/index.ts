@@ -20,8 +20,8 @@ const POLICIES: CompatibilityPolicy[] = [
   turbopackServerPolicy,
 ];
 
-export function createCompatibilityPlugins(ctx: BuildContext): Plugin[] {
-  return POLICIES.flatMap((policy) => policy.plugins(ctx));
+export function createCompatibilityPlugins(ctx: BuildContext, wasmModules: Map<string, string>): Plugin[] {
+  return POLICIES.flatMap((policy) => policy.plugins(ctx, wasmModules));
 }
 
 export function runCompatibilityAfterBundle(

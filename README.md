@@ -16,8 +16,14 @@ For Pages Router pages, remove the Edge/`experimental-edge` runtime declaration.
 Pages Router Edge APIs also need a `(req, res)` handler, or migration to an App
 Router route handler; removing the declaration alone is insufficient. Rename
 Edge `middleware.ts` to `proxy.ts` (and its `middleware` export to `proxy`), or set
-`config.runtime = 'nodejs'` in `middleware.ts`. Node routes can still use the
-`next/og` WASM compatibility renderer.
+`config.runtime = 'nodejs'` in `middleware.ts`.
+
+Node routes can use `next/og` for dynamic Open Graph images and generated
+metadata icons with webpack or Turbopack. The adapter packages Next's resvg and
+Yoga Wasm modules and bundles its default Geist font. `ImageResponse` still
+accepts custom font bytes. Rebuild with this adapter and use a brrrd runtime
+that supports `execution.wasmModulesV1` to enable the compiled imports. Image
+rendering runs within the worker's CPU and isolate memory budgets.
 
 Node Turbopack chunks and static package imports are linked into one esbuild
 graph. Chunk factories remain lazy and share dependency instances. The runtime

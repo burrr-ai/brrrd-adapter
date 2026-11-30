@@ -89,12 +89,14 @@ export async function onBuildComplete(
   const nodeProxy = middleware && proxyOutput?.filePath
     ? { filePath: proxyOutput.filePath, assets: proxyOutput.assets }
     : undefined;
+  const wasmModules = new Map<string, string>();
   if (nodeOutputs.length > 0) {
-    await bundleAppHandler(nodeOutputs, buildCtx, nodeProxy);
+    await bundleAppHandler(nodeOutputs, buildCtx, nodeProxy, wasmModules);
     console.log(`  Bundled ${nodeOutputs.length} handlers into app.js`);
   }
   const artifactPlan = createArtifactPlan(model, supplement, outDir, {
     hasAppBundle: nodeOutputs.length > 0,
+    wasmModules,
     middleware,
     windowsBuildHost: options.windowsBuildHost,
   });
@@ -158,6 +160,7 @@ export async function onBuildComplete(
     middleware,
     supplement.pprPages,
     supplement.preview,
+    [...wasmModules.keys()].sort(),
   );
   console.log(`  Manifest written to ${path.join(outDir, "manifest.json")}`);
   writeArtifactProvenance(outDir, artifactProvenance(artifactPlan));

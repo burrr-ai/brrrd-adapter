@@ -1270,13 +1270,29 @@ export function createArtifactPlan(
   model: NextBuildModel,
   supplement: ManifestSupplement,
   outDir: string,
-  options: { hasAppBundle: boolean; middleware?: BrrrdMiddleware; windowsBuildHost?: boolean },
+  options: {
+    hasAppBundle: boolean;
+    wasmModules?: ReadonlyMap<string, string>;
+    middleware?: BrrrdMiddleware;
+    windowsBuildHost?: boolean;
+  },
 ): ArtifactPlan {
   const allPublicPathnames = publicArtifactPathnames(model);
   const staticMeta = staticResponseMetaByPathname(supplement.staticResponseMeta);
   return {
     items: omitNextServerSourceMaps(dedupePlanItems([
       ...(options.hasAppBundle ? [appBundleArtifact(model, outDir)] : []),
+      ...[...options.wasmModules ?? []].sort(([a], [b]) => a.localeCompare(b))
+        .map(([packagePath, sourceAbsPath]) => artifactItem(model, {
+          id: `wasm-module:${packagePath}`,
+          kind: "compatibility",
+          packagePath,
+          sourceAbsPath,
+          mountPath: packagePath.slice("runtime/".length),
+          immutable: true,
+          required: true,
+          reason: "Next OG compiled Wasm import",
+        })),
       ...model.outputs.staticFiles
         .filter((output) => !isPagesRscFallbackOutput(output))
         .map((output) => (

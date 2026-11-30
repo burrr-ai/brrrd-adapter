@@ -11,7 +11,6 @@ const NEXT_OG_COMPILED_ENTRY_RE = /^next\/dist\/compiled\/@vercel\/og\/index\.(?
 const NEXT_OG_EDGE_ENTRY_RE = /next[\\/]dist[\\/]compiled[\\/]@vercel[\\/]og[\\/]index\.edge\.js$/;
 const NEXT_OG_SHIM_NAMESPACE = "brrrd-next-og";
 const NEXT_OG_EDGE_NAMESPACE = "brrrd-next-og-edge";
-const NEXT_OG_WASM_MODULE_NAMESPACE = "brrrd-next-og-wasm-module";
 const NEXT_OG_FALLBACK_FONT = "Geist-Regular.ttf";
 const NEXT_OG_FALLBACK_FONT_FETCH_RE =
   /var fallbackFont = fetch\(\s*new URL\("\.\/Geist-Regular\.ttf", import\.meta\.url\)\s*\)\.then\(\(res\) => res\.arrayBuffer\(\)\);/;
@@ -142,12 +141,7 @@ function patchNextOgEdgeSource(ctx: BuildContext, source: string): string {
   return patched;
 }
 
-function wasmModuleSource(absPath: string): string {
-  const base64 = fs.readFileSync(absPath).toString("base64");
-  return `export default ${decodeBase64Expression(base64)};\n`;
-}
-
-function createNextOgPlugin(ctx: BuildContext): Plugin {
+function createNextOgPlugin(ctx: BuildContext, wasmModules: Map<string, string>): Plugin {
   return {
     name: "brrrd-next-og",
     setup(build) {
@@ -169,26 +163,23 @@ function createNextOgPlugin(ctx: BuildContext): Plugin {
         loader: "js",
         resolveDir: path.dirname(args.path),
       }));
-      build.onResolve({ filter: /\.wasm\?module$/ }, (args) => {
+      build.onResolve({ filter: /^\.\/(resvg|yoga)\.wasm\?module$/ }, (args) => {
         if (!isNextOgEdgeEntry(args.importer) && args.namespace !== NEXT_OG_EDGE_NAMESPACE) {
           return undefined;
         }
-        return {
-          path: path.resolve(args.resolveDir, args.path.replace(/\?module$/, "")),
-          namespace: NEXT_OG_WASM_MODULE_NAMESPACE,
-        };
+        const filename = args.path.slice(2, -"?module".length);
+        const packagePath = `runtime/.brrrd/next-og/${filename}`;
+        wasmModules.set(packagePath, path.join(args.resolveDir, filename));
+        // This specifier is relative to bundles/app.js in the sealed artifact.
+        return { path: `../${packagePath}`, external: true };
       });
-      build.onLoad({ filter: /.*/, namespace: NEXT_OG_WASM_MODULE_NAMESPACE }, (args) => ({
-        contents: wasmModuleSource(args.path),
-        loader: "js",
-      }));
     },
   };
 }
 
 export const nextOgPolicy: CompatibilityPolicy = {
   name: "next-og",
-  plugins: (ctx) => [createNextOgPlugin(ctx)],
+  plugins: (ctx, wasmModules) => [createNextOgPlugin(ctx, wasmModules)],
   afterBundle(_ctx, metafile) {
     assertNoBundledSharp(metafile);
   },

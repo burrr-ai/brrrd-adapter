@@ -3112,7 +3112,7 @@ test("onBuildComplete patches bundled Turbopack server runtime root", async () =
   );
 });
 
-test("onBuildComplete lets next/og fall back to WASM without traced sharp native files", async () => {
+test("onBuildComplete packages compiled Wasm for next/og without traced sharp native files", async () => {
   const root = tempDir("next-og");
   const distDir = path.join(root, ".next");
   const handler = path.join(root, "handler.js");
@@ -3143,6 +3143,16 @@ test("onBuildComplete lets next/og fall back to WASM without traced sharp native
   assert.doesNotMatch(appBundle, /index\.node\.js/);
   assert.doesNotMatch(appBundle, /from "stream"/);
   assert.doesNotMatch(appBundle, /from "fs"/);
+  const packageDir = path.dirname(bundleDir);
+  const manifest = JSON.parse(fs.readFileSync(path.join(packageDir, "manifest.json"), "utf8"));
+  const modules = ["resvg.wasm", "yoga.wasm"].map((name) => `runtime/.brrrd/next-og/${name}`);
+  assert.deepEqual(manifest.execution.wasmModulesV1, modules);
+  for (const packagePath of modules) {
+    assert.ok(appBundle.includes(`from "../${packagePath}"`));
+    assert.ok(manifest.artifacts.some((item) => item.packagePath === packagePath && item.required && item.immutable));
+    const source = require.resolve(`next/dist/compiled/@vercel/og/${path.basename(packagePath)}`);
+    assert.deepEqual(fs.readFileSync(path.join(packageDir, packagePath)), fs.readFileSync(source));
+  }
 });
 
 test("onBuildComplete rewrites Next compiled next/og node entry to edge", async () => {

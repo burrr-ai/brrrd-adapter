@@ -80,6 +80,7 @@ export async function bundleAppHandler(
   }>,
   ctx: BuildContext,
   nodeProxy?: { filePath: string; assets?: Record<string, string> },
+  wasmModules = new Map<string, string>(),
 ): Promise<string> {
   const outfile = path.join(ctx.outDir, "bundles", "app.js");
   fs.mkdirSync(path.dirname(outfile), { recursive: true });
@@ -342,7 +343,7 @@ export default async function dispatch(routeId, req, res) {
       metafile: true,
       plugins: [
         createRuntimeDependencyPlugin(ctx),
-        ...createCompatibilityPlugins(ctx),
+        ...createCompatibilityPlugins(ctx, wasmModules),
       ],
       define: nextServerDefineEnv(ctx.config),
       logLevel: "warning",
