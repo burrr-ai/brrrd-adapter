@@ -94,13 +94,14 @@ ensure_python_command() {
     return 0
   fi
 
-  mkdir -p "$HARNESS_DIR/bin"
-  cat >"$HARNESS_DIR/bin/python" <<EOF
+  local python_bin_dir="$HARNESS_DIR/python-bin"
+  mkdir -p "$python_bin_dir"
+  cat >"$python_bin_dir/python" <<EOF
 #!/usr/bin/env bash
 exec "$python3_bin" "\$@"
 EOF
-  chmod +x "$HARNESS_DIR/bin/python"
-  export PATH="$HARNESS_DIR/bin:$PATH"
+  chmod +x "$python_bin_dir/python"
+  export PATH="$python_bin_dir:$PATH"
 }
 
 ensure_pnpm_build_policy() {
