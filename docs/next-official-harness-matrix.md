@@ -28,7 +28,8 @@ pnpm harness:harvest --groups 1/64,2/64 --bundlers webpack,turbopack --expand-fi
 ```
 
 Deploy waits for the native readiness endpoint. Each fixture has its own cache
-directories and writes build, server, and deployment diagnostics. Local runs
+directories and writes build, server, and deployment diagnostics. Cleanup uses
+the recorded process identity to stop the deployment. Local runs
 record the command, selected Node version and exit status under
 `../.brrrd-local-harness` by default. Supply `--artifacts-dir` to choose the
 location. `--expand-fixtures` gets the test list from the selected Next checkout

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { test } from "node:test";
 
 import {
@@ -177,6 +178,35 @@ test("e2e-cleanup persists final runtime logs into diagnostics", () => {
     fs.readFileSync(path.join(runDir, "adapter-server.log"), "utf8"),
     /final runtime request log/,
   );
+});
+
+test("cleanup only stops the process recorded by deploy", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "brrrd-cleanup-owner-"));
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+  const exited = once(child, "exit");
+  t.after(() => {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const scripts = path.join(repoRoot, "scripts");
+  const processIdentity = execFileSync("bash", [
+    "-c", 'source "$1"; harness_process_identity "$2"',
+    "bash", path.join(scripts, "harness-process.sh"), String(child.pid),
+  ], { encoding: "utf8" }).trim();
+  const metadata = path.join(dir, ".brrrd-harness", "deployment.json");
+  fs.mkdirSync(path.dirname(metadata));
+  const cleanup = () => execFileSync(path.join(scripts, "e2e-cleanup.sh"), {
+    cwd: dir,
+    env: { ...process.env, GITHUB_WORKSPACE: "" },
+    stdio: "pipe",
+  });
+  fs.writeFileSync(metadata, JSON.stringify({ pid: child.pid, processIdentity: "stale" }));
+  cleanup();
+  assert.doesNotThrow(() => process.kill(child.pid, 0));
+
+  fs.writeFileSync(metadata, JSON.stringify({ pid: child.pid, processIdentity }));
+  cleanup();
+  assert.deepEqual(await exited, [null, "SIGTERM"]);
 });
 
 test("pnpm post-build shim runs deploy marker script for npm packageManager apps", () => {

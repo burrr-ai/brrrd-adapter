@@ -18,6 +18,7 @@ die() {
 }
 
 source "$(dirname "${BASH_SOURCE[0]}")/harness-diagnostics.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/harness-process.sh"
 
 cleanup_on_error() {
   local status=$?
@@ -272,8 +273,10 @@ IMMUTABLE_ASSET_TOKEN="${BRRRD_IMMUTABLE_ASSET_TOKEN:-undefined}"
 } >>"$BUILD_LOG"
 
 start_brrrd
+PROCESS_IDENTITY="$(harness_process_identity "$PID")" || die "brrrd exited before recording deployment"
 
 PID="$PID" \
+PROCESS_IDENTITY="$PROCESS_IDENTITY" \
 URL="$URL" \
 PORT="$PORT" \
 DEPLOYMENT_ID="$DEPLOYMENT_ID" \
@@ -286,6 +289,7 @@ node --input-type=module -e '
   import fs from "node:fs";
   const data = {
     pid: Number(process.env.PID),
+    processIdentity: process.env.PROCESS_IDENTITY,
     url: process.env.URL,
     port: Number(process.env.PORT),
     deploymentId: process.env.DEPLOYMENT_ID,
