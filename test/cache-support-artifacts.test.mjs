@@ -8,13 +8,14 @@ import test from 'node:test';
 import { modifyConfig } from '../dist/config.js';
 import { createNextBuildModel } from '../dist/model.js';
 import { createArtifactPlan, executeArtifactPlan } from '../dist/artifact-planner.js';
+import { hostPathToPosix } from '../dist/posix-path.js';
 
 const empty = {staticResponseMeta:[],dynamicPrerenderRoutes:[],appPrerenderDataRoutes:[],pprSegmentPrefetchRoutes:[],staticRouteSupplement:[],pprPages:[]};
 
 test('actual Next config import and unpacked cache artifact retain the closed module graph',async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'brrrd-cache-support-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const config=modifyConfig({}, {projectDir:root,phase:'phase-production-build',nextVersion:'16.2.7'});
-  assert.equal(config.cacheHandler,path.join(root,'node_modules/.cache/@brrrd/adapter/cache-handler-legacy.mjs'));
+  assert.equal(config.cacheHandler,hostPathToPosix(path.join(root,'node_modules/.cache/@brrrd/adapter/cache-handler-legacy.mjs')));
   const {formatDynamicImportPath}=await import('next/dist/lib/format-dynamic-import-path.js');
   const distDir=path.join(root,'.next');
   const configured=await import(formatDynamicImportPath(distDir,path.relative(distDir,config.cacheHandler)));
@@ -25,7 +26,7 @@ test('actual Next config import and unpacked cache artifact retain the closed mo
   const items=plan.items.filter(v=>v.id.startsWith('cache-support:'));
   assert.equal(items.length,3);
   const names=items.map(v=>path.basename(v.packagePath)).sort();assert.deepEqual(names,['cache-handler-legacy.mjs','cache-handler.mjs','cache-tags.mjs']);
-  assert.ok(items.every(v=>path.dirname(v.packagePath)==='runtime/node_modules/.cache/@brrrd/adapter'));
+  assert.ok(items.every(v=>path.posix.dirname(v.packagePath)==='runtime/node_modules/.cache/@brrrd/adapter'));
   const unpacked=path.join(root,'unpacked');executeArtifactPlan({items},unpacked);
   const base=path.join(unpacked,'runtime/node_modules/.cache/@brrrd/adapter');
   const useCache=await import(pathToFileURL(path.join(base,'cache-handler.mjs')));

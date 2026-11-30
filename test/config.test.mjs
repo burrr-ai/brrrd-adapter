@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { modifyConfig } from "../dist/config.js";
 import { nextServerDefineEnv, nextServerRuntimeEnv } from "../dist/next-config.js";
+import { hostPathToPosix } from "../dist/posix-path.js";
 
 function testContext(nextVersion = "16.4.6") {
   return {
@@ -16,14 +17,14 @@ function testContext(nextVersion = "16.4.6") {
 }
 
 function supportFile(ctx, variant) {
-  return path.join(
+  return hostPathToPosix(path.join(
     ctx.projectDir,
     "node_modules",
     ".cache",
     "@brrrd",
     "adapter",
     `${variant}.mjs`,
-  );
+  ));
 }
 
 function assertMaterialized(filePath) {
@@ -164,11 +165,11 @@ test("modifyConfig falls back to cwd when Next omits projectDir", () => {
 
         assert.equal(
           out.cacheHandlers.default,
-          path.join(resolvedProjectDir, "node_modules", ".cache", "@brrrd", "adapter", "cache-handler.mjs"),
+          supportFile({ projectDir: resolvedProjectDir }, "cache-handler"),
         );
         assert.equal(
           out.cacheHandler,
-          path.join(resolvedProjectDir, "node_modules", ".cache", "@brrrd", "adapter", "cache-handler-legacy.mjs"),
+          supportFile({ projectDir: resolvedProjectDir }, "cache-handler-legacy"),
         );
         assertMaterialized(out.cacheHandlers.default);
         assertMaterialized(out.cacheHandler);

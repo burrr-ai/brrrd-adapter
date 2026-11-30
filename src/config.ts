@@ -3,6 +3,8 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { NextConfigComplete } from "next/dist/server/config-shared.js";
+
+import { hostPathToPosix } from "./posix-path.js";
 import { applyPostponedStateLimit } from "./postponed-state-limit.js";
 
 const SUPPORT_DIR = "node_modules/.cache/@brrrd/adapter";
@@ -103,10 +105,10 @@ export function modifyConfig(
   // together. The workerd dispatcher installs its shared handler on both bundlers.
   if (detectBuildBundler() === "webpack") {
     config.cacheHandlers ??= {};
-    config.cacheHandlers.default ||= path.join(support, useCacheSupport.filename);
+    config.cacheHandlers.default ||= hostPathToPosix(path.join(support, useCacheSupport.filename));
   }
   // Next's IncrementalCache interface handles ISR, unstable_cache and fetch caching.
-  config.cacheHandler ||= path.join(support, incrementalCacheSupport.filename);
+  config.cacheHandler ||= hostPathToPosix(path.join(support, incrementalCacheSupport.filename));
   applyPostponedStateLimit(config, projectDir);
 
   return config;

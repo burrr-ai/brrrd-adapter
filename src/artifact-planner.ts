@@ -39,6 +39,7 @@ import {
   pagesDynamicFallbackShell,
 } from "./pages-dynamic-prerender.js";
 import { basePath } from "./next-config.js";
+import { normalizeWindowsRequiredServerFiles } from "./posix-path.js";
 
 import { CLIENT_DATA_SUFFIX } from "./compatibility/next-client-manifest.js";
 
@@ -412,7 +413,7 @@ function pagesStaticDataArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
   return items;
 }
 
-function runtimeManifestArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
+function runtimeManifestArtifacts(model: NextBuildModel, windowsBuildHost: boolean): ArtifactPlanItem[] {
   const items: ArtifactPlanItem[] = [];
   const rootManifests = [
     "routes-manifest.json",
@@ -425,26 +426,31 @@ function runtimeManifestArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
   for (const name of rootManifests) {
     const sourceAbsPath = path.join(model.distDir, name);
     if (!fs.existsSync(sourceAbsPath)) continue;
-    let generatedContent: string | undefined;
-    if (name === "required-server-files.json") {
-      const deployed = JSON.parse(fs.readFileSync(sourceAbsPath, "utf8"));
-      if (deployed.config?.cacheHandler === `../${incrementalCacheSupport.relative}`) {
-        deployed.config.cacheHandler = `/bundle/runtime/${incrementalCacheSupport.relative}`;
-      }
-      if (deployed.config?.cacheHandlers?.default === `../${useCacheSupport.relative}`) {
-        deployed.config.cacheHandlers.default = `/bundle/runtime/${useCacheSupport.relative}`;
-      }
-      generatedContent = JSON.stringify(deployed, null, 2) + "\n";
-    }
-    items.push(artifactItem(model, {
+    const item = artifactItem(model, {
       id: `runtime-root:${name}`,
       kind: "runtime-manifest",
-      ...(generatedContent === undefined ? { sourceAbsPath } : { generatedContent }),
+      sourceAbsPath,
       packagePath: packageJoin("runtime/.next", name),
       mountPath: packageJoin(".next", name),
       required: true,
       reason: "Next server code reads this root build manifest at runtime",
-    }));
+    });
+    if (name === "required-server-files.json") {
+      const original = JSON.parse(fs.readFileSync(sourceAbsPath, "utf8"));
+      const { manifest, changed } = windowsBuildHost
+        ? normalizeWindowsRequiredServerFiles(original)
+        : { manifest: original, changed: false };
+      const config = manifest?.config;
+      const incremental = config?.cacheHandler === `../${incrementalCacheSupport.relative}`;
+      const useCache = config?.cacheHandlers?.default === `../${useCacheSupport.relative}`;
+      if (incremental) config.cacheHandler = `/bundle/runtime/${incrementalCacheSupport.relative}`;
+      if (useCache) config.cacheHandlers.default = `/bundle/runtime/${useCacheSupport.relative}`;
+      if (changed || incremental || useCache) {
+        delete item.sourceAbsPath;
+        item.generatedContent = JSON.stringify(manifest, null, 2) + "\n";
+      }
+    }
+    items.push(item);
   }
 
   const serverManifests = [
@@ -1264,7 +1270,7 @@ export function createArtifactPlan(
   model: NextBuildModel,
   supplement: ManifestSupplement,
   outDir: string,
-  options: { hasAppBundle: boolean; middleware?: BrrrdMiddleware },
+  options: { hasAppBundle: boolean; middleware?: BrrrdMiddleware; windowsBuildHost?: boolean },
 ): ArtifactPlan {
   const allPublicPathnames = publicArtifactPathnames(model);
   const staticMeta = staticResponseMetaByPathname(supplement.staticResponseMeta);
@@ -1286,7 +1292,7 @@ export function createArtifactPlan(
       ...prerenderArtifacts(model, supplement.dynamicPrerenderRoutes, staticMeta),
       ...appPrerenderDataArtifacts(model, supplement),
       ...pprSegmentPrefetchArtifacts(model, supplement),
-      ...runtimeManifestArtifacts(model),
+      ...runtimeManifestArtifacts(model, options.windowsBuildHost ?? path.sep === "\\"),
       ...clientReferenceArtifacts(model),
       ...walkFiles(path.join(outDir, "runtime", ".next", "server", "app"))
         .filter(file => file.endsWith(CLIENT_DATA_SUFFIX)).map(file => {
