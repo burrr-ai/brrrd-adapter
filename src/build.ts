@@ -5,7 +5,6 @@ import {
   artifactProvenance,
   createArtifactPlan,
   executeArtifactPlan,
-  manifestArtifacts,
 } from "./artifact-planner.js";
 import { bundleAppHandler } from "./bundler.js";
 import { validateCompatibility } from "./compatibility-validator.js";
@@ -89,14 +88,15 @@ export async function onBuildComplete(
   const nodeProxy = middleware && proxyOutput?.filePath
     ? { filePath: proxyOutput.filePath, assets: proxyOutput.assets }
     : undefined;
-  const wasmModules = new Map<string, string>();
-  if (nodeOutputs.length > 0) {
-    await bundleAppHandler(nodeOutputs, buildCtx, nodeProxy, wasmModules);
+  const bundle = nodeOutputs.length > 0
+    ? await bundleAppHandler(nodeOutputs, buildCtx, nodeProxy)
+    : undefined;
+  if (bundle) {
     console.log(`  Bundled ${nodeOutputs.length} handlers into app.js`);
   }
   const artifactPlan = createArtifactPlan(model, supplement, outDir, {
-    hasAppBundle: nodeOutputs.length > 0,
-    wasmModules,
+    hasAppBundle: bundle !== undefined,
+    compatibilityFiles: bundle?.packageFiles,
     middleware,
     windowsBuildHost: options.windowsBuildHost,
   });
@@ -154,13 +154,12 @@ export async function onBuildComplete(
     routes,
     env,
     routing,
-    manifestArtifacts(artifactPlan),
+    artifactPlan,
     compatibility,
-    nodeOutputs.length > 0 ? "bundles/app.js" : undefined,
+    bundle ? "bundles/app.js" : undefined,
     middleware,
     supplement.pprPages,
     supplement.preview,
-    [...wasmModules.keys()].sort(),
   );
   console.log(`  Manifest written to ${path.join(outDir, "manifest.json")}`);
   writeArtifactProvenance(outDir, artifactProvenance(artifactPlan));

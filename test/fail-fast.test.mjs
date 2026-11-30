@@ -250,7 +250,7 @@ test("writeManifest records NEXT_DEPLOYMENT_ID as build metadata", () => {
         proxy: null,
         rewrites: { beforeFiles: [], afterFiles: [], fallback: [] },
       },
-      [],
+      { items: [] },
       { policies: [] },
       undefined,
     );
@@ -295,7 +295,7 @@ test("writeManifest records Next image optimizer policy", () => {
       proxy: null,
       rewrites: { beforeFiles: [], afterFiles: [], fallback: [] },
     },
-    [],
+    { items: [] },
     { policies: [] },
     undefined,
   );

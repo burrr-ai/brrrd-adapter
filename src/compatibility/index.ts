@@ -1,4 +1,4 @@
-import type { Metafile, Plugin } from "esbuild";
+import type { Metafile } from "esbuild";
 import type { BuildContext } from "../types.js";
 import { nextClientManifestPolicy } from "./next-client-manifest.js";
 import { nextImportSignalPolicy } from "./next-import-signal.js";
@@ -20,8 +20,14 @@ const POLICIES: CompatibilityPolicy[] = [
   turbopackServerPolicy,
 ];
 
-export function createCompatibilityPlugins(ctx: BuildContext, wasmModules: Map<string, string>): Plugin[] {
-  return POLICIES.flatMap((policy) => policy.plugins(ctx, wasmModules));
+export function prepareCompatibilityBundle(ctx: BuildContext) {
+  const contributions = POLICIES.map((policy) => policy.bundle(ctx));
+  return {
+    plugins: contributions.flatMap(({ plugins }) => plugins),
+    packageFiles: (metafile: Metafile) => contributions.flatMap((contribution) => (
+      contribution.packageFiles?.(metafile) ?? []
+    )),
+  };
 }
 
 export function runCompatibilityAfterBundle(

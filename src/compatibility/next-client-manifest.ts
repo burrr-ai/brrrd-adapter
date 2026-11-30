@@ -112,13 +112,18 @@ function brrrdStaticClientManifest(path, content, contextObject) {
 
 export const nextClientManifestPolicy: CompatibilityPolicy = {
   name: "next-static-client-manifest-data",
-  plugins(ctx) {
+  bundle(ctx) {
     const records = emitClientManifestData(ctx);
-    return [{ name: "brrrd-next-static-client-manifest-data", setup(build) {
-      build.onLoad({ filter: LOADER_RE }, args => ({
-        contents: adaptManifestLoader(fs.readFileSync(args.path, "utf8"), records),
-        loader: "js", resolveDir: path.dirname(args.path),
-      }));
-    } }];
+    return {
+      plugins: [{
+        name: "brrrd-next-static-client-manifest-data",
+        setup(build) {
+          build.onLoad({ filter: LOADER_RE }, args => ({
+            contents: adaptManifestLoader(fs.readFileSync(args.path, "utf8"), records),
+            loader: "js", resolveDir: path.dirname(args.path),
+          }));
+        },
+      }],
+    };
   },
 };

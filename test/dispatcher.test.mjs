@@ -54,7 +54,7 @@ test("dispatcher resolves async webpack route module exports before calling hand
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [
       { id: "sync", filePath: syncRoute },
       { id: "async", filePath: asyncRoute },
@@ -94,7 +94,7 @@ test("dispatcher loads only the requested route module", async () => {
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [
       { id: "healthy", filePath: healthyRoute },
       { id: "broken", filePath: brokenRoute },
@@ -146,7 +146,7 @@ test("dispatcher inlines Next server build-time env from resolved config", async
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "env", filePath: route }],
     {
       projectDir: root,
@@ -202,7 +202,7 @@ test("dispatcher provides Next virtual project and dist request metadata", async
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "meta", filePath: route }],
     {
       projectDir: root,
@@ -243,7 +243,7 @@ test("dispatcher preserves brrrd PPR resume metadata for Next route modules", as
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "meta", filePath: route }],
     {
       projectDir: root,
@@ -296,7 +296,7 @@ test("dispatcher keeps brrrd PPR fallback route params out of Next request metad
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "meta", filePath: route }],
     {
       projectDir: root,
@@ -346,7 +346,7 @@ test("dispatcher provides render404 request metadata for Next Pages notFound han
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [
       { id: "_slug_", filePath: dynamicRoute },
       { id: "_error", filePath: errorRoute },
@@ -393,7 +393,7 @@ test("dispatcher renders custom Pages 500 route when a Pages handler throws", as
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [
       { id: "enoent", filePath: throwingRoute },
       { id: "500", filePath: statusRoute },
@@ -430,7 +430,7 @@ test("dispatcher wires Next router-server revalidate metadata to brrrd path inva
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "api-revalidate", filePath: apiRoute }],
     {
       projectDir: root,
@@ -491,7 +491,7 @@ test("dispatcher bundling tolerates missing package requires from Next runtime f
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [
       { id: "healthy", filePath: healthyRoute },
       { id: "optional", filePath: optionalRoute },
@@ -561,7 +561,7 @@ test("dispatcher bundling leaves missing late imports inside node_modules for ru
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "late-dep", filePath: route }],
     {
       projectDir: root,
@@ -608,7 +608,7 @@ test("dispatcher bundling preserves require conditions for Next Pages server bun
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "ssr", filePath: route }],
     {
       projectDir: root,
@@ -663,7 +663,7 @@ test("dispatcher bundling handles wasm assets referenced by traced runtime chunk
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "worker", filePath: route, assets: { wasm } }],
     {
       projectDir: root,
@@ -759,7 +759,7 @@ module.exports = {
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "runtime-file", filePath: route }],
     {
       projectDir: root,
@@ -821,7 +821,7 @@ module.exports = {
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "runtime-require-resolve", filePath: route }],
     {
       projectDir: root,
@@ -862,7 +862,7 @@ module.exports = {
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "otel", filePath: otelRoute }],
     {
       projectDir: root,
@@ -931,7 +931,7 @@ module.exports = {
     "utf8",
   );
 
-  const bundlePath = await bundleAppHandler(
+  const { outfile: bundlePath } = await bundleAppHandler(
     [{ id: "otel", filePath: otelRoute }],
     {
       projectDir: root,
@@ -953,7 +953,7 @@ test('dispatcher selects one owned use cache writer and an owned canonical Incre
   const route = path.join(root, 'route.mjs');
   fs.writeFileSync(route, "export function handler(_req,res){res.end('ok');}\n");
   const outDir = path.join(root, 'out');
-  const file = await bundleAppHandler([{id:'route',filePath:route}], {projectDir:root,distDir:path.join(root,'.next'),outDir,buildId:'writers'});
+  const { outfile: file } = await bundleAppHandler([{id:'route',filePath:route}], {projectDir:root,distDir:path.join(root,'.next'),outDir,buildId:'writers'});
   const {default:dispatch} = await loadNativeBundle(pathToFileURL(file));
   await dispatch('route', {headers:{host:'example.test'}}, res());
   const runtime = path.join(outDir,'runtime/node_modules/.cache/@brrrd/adapter');
@@ -980,7 +980,7 @@ test('two bundles in one global are explicitly rejected without replacing the fi
   const route=path.join(root,'route.mjs');fs.writeFileSync(route,"export function handler(_req,res){res.end('ok');}\n");
   const builds=[];
   for(const id of ['one','two'])builds.push(await bundleAppHandler([{id:'route',filePath:route}],{projectDir:root,distDir:path.join(root,'.next'),outDir:path.join(root,id),buildId:id}));
-  const first=(await loadNativeBundle(pathToFileURL(builds[0]))).default, second=(await loadNativeBundle(pathToFileURL(builds[1]))).default;
+  const first=(await loadNativeBundle(pathToFileURL(builds[0].outfile))).default, second=(await loadNativeBundle(pathToFileURL(builds[1].outfile))).default;
   await first('route',{headers:{host:'example.test'}},res());
   const writer=globalThis[Symbol.for('@next/cache-handlers')].DefaultCache;
   await assert.rejects(second('route',{headers:{host:'example.test'}},res()),/unsupported competing Next cache handler/);
@@ -993,7 +993,7 @@ test('artifact initializer imports real routes without fabricating a request eve
   const route=path.join(root,'route.mjs');
   fs.writeFileSync(route,"globalThis.__brrrdInitializerImported = true; export function handler(_req,res){res.end('ok');}\n");
   delete globalThis.__brrrdInitializerImported;
-  const file=await bundleAppHandler([{id:'route',filePath:route}],{projectDir:root,distDir:path.join(root,'.next'),outDir:path.join(root,'out'),buildId:'initialize'});
+  const { outfile: file }=await bundleAppHandler([{id:'route',filePath:route}],{projectDir:root,distDir:path.join(root,'.next'),outDir:path.join(root,'out'),buildId:'initialize'});
   const app=await loadNativeBundle(pathToFileURL(file));assert.equal(globalThis.__brrrdInitializerImported,undefined);
   await app.initialize();assert.equal(globalThis.__brrrdInitializerImported,true);
   delete globalThis.__brrrdInitializerImported;
@@ -1003,7 +1003,7 @@ test('artifact initializer rejects an actual route import failure before invocat
   const root=tempDir('dispatcher-native-initialize-error');
   const route=path.join(root,'route.mjs');
   fs.writeFileSync(route,"throw new Error('actual-route-initialization-refused'); export function handler(){ throw new Error('must not invoke'); }\n");
-  const file=await bundleAppHandler([{id:'route',filePath:route}],{projectDir:root,distDir:path.join(root,'.next'),outDir:path.join(root,'out'),buildId:'initialize-error'});
+  const { outfile: file }=await bundleAppHandler([{id:'route',filePath:route}],{projectDir:root,distDir:path.join(root,'.next'),outDir:path.join(root,'out'),buildId:'initialize-error'});
   const app=await loadNativeBundle(pathToFileURL(file));
   await assert.rejects(app.initialize(),/actual-route-initialization-refused/);
 });
@@ -1012,7 +1012,7 @@ test('dispatcher loads official Next baseline before actual AsyncLocalStorage ca
   const root=tempDir('dispatcher-next-als-baseline');const route=path.join(root,'route.mjs');
   const alsModule=path.join(import.meta.dirname,'../node_modules/next/dist/server/app-render/work-async-storage.external.js');
   fs.writeFileSync(route,`import { workAsyncStorage } from ${JSON.stringify(alsModule)}; export function handler(_req,res){workAsyncStorage.run({nativeBaseline:true},()=>res.end(JSON.stringify(workAsyncStorage.getStore()))); }\n`);
-  const file=await bundleAppHandler([{id:'als',filePath:route}],{projectDir:root,distDir:path.join(root,'.next'),outDir:path.join(root,'out'),buildId:'als'});
+  const { outfile: file }=await bundleAppHandler([{id:'als',filePath:route}],{projectDir:root,distDir:path.join(root,'.next'),outDir:path.join(root,'out'),buildId:'als'});
   const before=globalThis.AsyncLocalStorage;delete globalThis.AsyncLocalStorage;
   try {
     const app=await loadNativeBundle(pathToFileURL(file));const response=res();await app.default('als',{headers:{host:'example.test'}},response);
@@ -1033,7 +1033,7 @@ test("Node proxy uses the generated Web handler and keeps its default adapter AB
       return new Response(request.method + ':' + await request.text(), {headers: {'x-official-handler':'web'}});
     }
   `);
-  const bundle = await bundleAppHandler([{id:'route',filePath:route}], {
+  const { outfile: bundle } = await bundleAppHandler([{id:'route',filePath:route}], {
     projectDir:root,distDir:path.join(root,'.next'),outDir:path.join(root,'out'),buildId:'proxy-test',
   }, {filePath:proxyModule});
   const app = await loadNativeBundle(pathToFileURL(bundle));

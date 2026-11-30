@@ -31,7 +31,7 @@ const R = require('./chunks/ssr/[turbopack]_runtime.js')('server/entry.cjs');
 R.c('server/chunks/ssr/probe.js');
 exports.handler = async (_req, res) => { ${handler} };
 `);
-  const output = await bundleAppHandler([{ id: 'probe', filePath: entry }], { projectDir: root, distDir, outDir: path.join(root, 'out'), buildId: 'test' });
+  const { outfile: output } = await bundleAppHandler([{ id: 'probe', filePath: entry }], { projectDir: root, distDir, outDir: path.join(root, 'out'), buildId: 'test' });
   const app = await loadNativeBundle(pathToFileURL(output));
   const response = { statusCode: 200, end(body) { this.body = body; } };
   await app.default('probe', { headers: { host: 'test' } }, response);

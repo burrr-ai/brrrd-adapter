@@ -15,7 +15,7 @@ const source = fs.readFileSync(instancePath, 'utf8');
 
 function transform(file) {
   let load;
-  nextImportSignalPolicy.plugins({})[0].setup({ onLoad(options, callback) {
+  nextImportSignalPolicy.bundle({}).plugins[0].setup({ onLoad(options, callback) {
     assert.ok(options.filter.test(file));
     load = callback;
   } });

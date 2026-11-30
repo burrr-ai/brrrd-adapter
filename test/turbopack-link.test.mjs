@@ -41,7 +41,7 @@ exports.handler = async (_req, res) => {
   res.end(JSON.stringify({ shared: a.shared === b.shared, cycle: a.peer === b && b.peer === a, loads: globalThis.__brrrdLinkLoads, imported: imported.value }));
 };`);
   try {
-    const output = await bundleAppHandler([{ id: 'probe', filePath: entry }], { projectDir: root, distDir, outDir: path.join(root, 'out'), buildId: 'test' });
+    const { outfile: output } = await bundleAppHandler([{ id: 'probe', filePath: entry }], { projectDir: root, distDir, outDir: path.join(root, 'out'), buildId: 'test' });
     const app = await loadNativeBundle(pathToFileURL(output));
     const response = { statusCode: 200, end(body) { this.body = body; } };
     await app.default('probe', { headers: { host: 'test' } }, response);

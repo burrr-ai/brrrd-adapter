@@ -62,5 +62,5 @@ function createNextServerSourceMapPlugin(ctx: BuildContext): Plugin {
 
 export const nextServerSourceMapPolicy: CompatibilityPolicy = {
   name: "next-server-source-map",
-  plugins: (ctx) => [createNextServerSourceMapPlugin(ctx)],
+  bundle: (ctx) => ({ plugins: [createNextServerSourceMapPlugin(ctx)] }),
 };

@@ -3,9 +3,10 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import {
-  createCompatibilityPlugins,
+  prepareCompatibilityBundle,
   runCompatibilityAfterBundle,
 } from "./compatibility/index.js";
+import type { CompatibilityPackageFile } from "./compatibility/types.js";
 import { nextServerDefineEnv } from "./next-config.js";
 import { incrementalCacheSupport, materializeCacheSupport, useCacheSupport } from "./config.js";
 import {
@@ -80,8 +81,7 @@ export async function bundleAppHandler(
   }>,
   ctx: BuildContext,
   nodeProxy?: { filePath: string; assets?: Record<string, string> },
-  wasmModules = new Map<string, string>(),
-): Promise<string> {
+): Promise<{ outfile: string; packageFiles: CompatibilityPackageFile[] }> {
   const outfile = path.join(ctx.outDir, "bundles", "app.js");
   fs.mkdirSync(path.dirname(outfile), { recursive: true });
 
@@ -318,6 +318,7 @@ export default async function dispatch(routeId, req, res) {
 `;
 
   try {
+    const compatibility = prepareCompatibilityBundle(ctx);
     const result = await esbuild.build({
       stdin: {
         contents: dispatcherCode,
@@ -343,7 +344,7 @@ export default async function dispatch(routeId, req, res) {
       metafile: true,
       plugins: [
         createRuntimeDependencyPlugin(ctx),
-        ...createCompatibilityPlugins(ctx, wasmModules),
+        ...compatibility.plugins,
       ],
       define: nextServerDefineEnv(ctx.config),
       logLevel: "warning",
@@ -352,12 +353,11 @@ export default async function dispatch(routeId, req, res) {
       nodePaths: computeNodePaths([...outputs.map((o) => o.assets), nodeProxy?.assets], ctx),
     });
     runCompatibilityAfterBundle(ctx, result.metafile);
+    return { outfile, packageFiles: compatibility.packageFiles(result.metafile) };
   } catch (e) {
     console.error("Failed to bundle app handler:", e);
     throw e;
   }
-
-  return outfile;
 }
 
 // Node proxy's official Web handler is bundled with the Node dispatcher above.

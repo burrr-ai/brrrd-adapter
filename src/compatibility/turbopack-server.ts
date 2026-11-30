@@ -213,5 +213,5 @@ function createTurbopackServerRuntimePlugin(ctx: BuildContext): Plugin {
 
 export const turbopackServerPolicy: CompatibilityPolicy = {
   name: "turbopack-server-runtime",
-  plugins: (ctx) => [createTurbopackServerRuntimePlugin(ctx)],
+  bundle: (ctx) => ({ plugins: [createTurbopackServerRuntimePlugin(ctx)] }),
 };

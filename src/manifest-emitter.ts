@@ -2,9 +2,9 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 
+import { manifestArtifacts, type ArtifactPlan } from "./artifact-planner.js";
 import type { NextBuildModel } from "./model.js";
 import type {
-  BrrrdArtifact,
   BrrrdArtifactProvenance,
   BrrrdCompatibilityReport,
   BrrrdImagesConfig,
@@ -113,14 +113,17 @@ export function writeManifest(
   routes: BrrrdRoute[],
   env: Record<string, string>,
   routing: BrrrdRouting,
-  artifacts: BrrrdArtifact[],
+  artifactPlan: ArtifactPlan,
   compatibility: BrrrdCompatibilityReport,
   appBundle: string | undefined,
   middleware?: BrrrdMiddleware,
   pprPages: string[] = [],
   preview?: BrrrdPreviewConfig | null,
-  wasmModules: string[] = [],
 ): void {
+  const wasmModules = artifactPlan.items
+    .filter((item) => item.nativeModule === "wasm")
+    .map((item) => item.packagePath)
+    .sort();
   const manifest: BrrrdManifest = {
     schemaVersion: 6,
     execution: {
@@ -143,7 +146,7 @@ export function writeManifest(
     env,
     images: imageConfig(model.config),
     ...(preview ? { preview } : {}),
-    artifacts,
+    artifacts: manifestArtifacts(artifactPlan),
     compatibility,
     routing,
     middleware,

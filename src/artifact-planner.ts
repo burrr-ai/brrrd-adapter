@@ -42,6 +42,7 @@ import { basePath } from "./next-config.js";
 import { normalizeWindowsRequiredServerFiles } from "./posix-path.js";
 
 import { CLIENT_DATA_SUFFIX } from "./compatibility/next-client-manifest.js";
+import type { CompatibilityPackageFile } from "./compatibility/types.js";
 
 const COMPRESS_EXTENSIONS = new Set([
   "js", "mjs", "css", "html", "json", "svg", "txt", "map", "xml", "wasm", "rsc",
@@ -53,6 +54,7 @@ export type ArtifactPlanItem = BrrrdArtifact & Omit<BrrrdArtifactProvenance, "id
   sourceAbsPath?: string;
   generatedContent?: string | Buffer;
   precompress?: boolean;
+  nativeModule?: CompatibilityPackageFile["nativeModule"];
 };
 
 export type ArtifactPlan = {
@@ -1272,7 +1274,7 @@ export function createArtifactPlan(
   outDir: string,
   options: {
     hasAppBundle: boolean;
-    wasmModules?: ReadonlyMap<string, string>;
+    compatibilityFiles?: readonly CompatibilityPackageFile[];
     middleware?: BrrrdMiddleware;
     windowsBuildHost?: boolean;
   },
@@ -1282,17 +1284,10 @@ export function createArtifactPlan(
   return {
     items: omitNextServerSourceMaps(dedupePlanItems([
       ...(options.hasAppBundle ? [appBundleArtifact(model, outDir)] : []),
-      ...[...options.wasmModules ?? []].sort(([a], [b]) => a.localeCompare(b))
-        .map(([packagePath, sourceAbsPath]) => artifactItem(model, {
-          id: `wasm-module:${packagePath}`,
-          kind: "compatibility",
-          packagePath,
-          sourceAbsPath,
-          mountPath: packagePath.slice("runtime/".length),
-          immutable: true,
-          required: true,
-          reason: "Next OG compiled Wasm import",
-        })),
+      ...(options.compatibilityFiles ?? []).map((file) => artifactItem(model, {
+        ...file,
+        kind: "compatibility",
+      })),
       ...model.outputs.staticFiles
         .filter((output) => !isPagesRscFallbackOutput(output))
         .map((output) => (

@@ -57,5 +57,5 @@ function createNextImportSignalPlugin(): Plugin {
 
 export const nextImportSignalPolicy: CompatibilityPolicy = {
   name: "next-import-signal",
-  plugins: () => [createNextImportSignalPlugin()],
+  bundle: () => ({ plugins: [createNextImportSignalPlugin()] }),
 };

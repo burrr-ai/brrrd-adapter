@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
-import type { Plugin } from "esbuild";
+import type { Metafile, Plugin } from "esbuild";
 import type { BuildContext } from "../types.js";
-import type { CompatibilityPolicy, CompatibilityTracedOutput } from "./types.js";
+import type { CompatibilityPackageFile, CompatibilityPolicy, CompatibilityTracedOutput } from "./types.js";
 
 const NEXT_OG_IMPORT_RE = /^(next\/og|next\/dist\/api\/og|next\/dist\/server\/og\/image-response(?:\.js)?)$/;
 const NEXT_OG_EDGE_ENTRY = "next/dist/compiled/@vercel/og/index.edge.js";
@@ -11,6 +11,7 @@ const NEXT_OG_COMPILED_ENTRY_RE = /^next\/dist\/compiled\/@vercel\/og\/index\.(?
 const NEXT_OG_EDGE_ENTRY_RE = /next[\\/]dist[\\/]compiled[\\/]@vercel[\\/]og[\\/]index\.edge\.js$/;
 const NEXT_OG_SHIM_NAMESPACE = "brrrd-next-og";
 const NEXT_OG_EDGE_NAMESPACE = "brrrd-next-og-edge";
+const NEXT_OG_WASM_FILES = ["resvg.wasm", "yoga.wasm"];
 const NEXT_OG_FALLBACK_FONT = "Geist-Regular.ttf";
 const NEXT_OG_FALLBACK_FONT_FETCH_RE =
   /var fallbackFont = fetch\(\s*new URL\("\.\/Geist-Regular\.ttf", import\.meta\.url\)\s*\)\.then\(\(res\) => res\.arrayBuffer\(\)\);/;
@@ -120,20 +121,12 @@ function assertNoBundledSharp(metafile: { inputs?: Record<string, unknown> } | u
   );
 }
 
-function decodeBase64Expression(base64: string): string {
-  return `Uint8Array.from(atob("${base64}"), (c) => c.charCodeAt(0))`;
-}
-
-function loadAssetBase64(ctx: BuildContext, name: string): string {
-  const src = resolveFromProject(ctx, `next/dist/compiled/@vercel/og/${name}`);
-  return fs.readFileSync(src).toString("base64");
-}
-
 function patchNextOgEdgeSource(ctx: BuildContext, source: string): string {
-  const fontBase64 = loadAssetBase64(ctx, NEXT_OG_FALLBACK_FONT);
+  const fontPath = resolveFromProject(ctx, `next/dist/compiled/@vercel/og/${NEXT_OG_FALLBACK_FONT}`);
+  const fontBase64 = fs.readFileSync(fontPath).toString("base64");
   const patched = source.replace(
     NEXT_OG_FALLBACK_FONT_FETCH_RE,
-    `var fallbackFont = Promise.resolve(${decodeBase64Expression(fontBase64)}.buffer);`,
+    `var fallbackFont = Promise.resolve(Uint8Array.from(atob("${fontBase64}"), (c) => c.charCodeAt(0)).buffer);`,
   );
   if (patched === source) {
     throw new Error("failed to patch next/og edge fallback font loader");
@@ -141,7 +134,39 @@ function patchNextOgEdgeSource(ctx: BuildContext, source: string): string {
   return patched;
 }
 
-function createNextOgPlugin(ctx: BuildContext, wasmModules: Map<string, string>): Plugin {
+function ogWasmPackagePath(filename: string): string {
+  return `runtime/.brrrd/next-og/${filename}`;
+}
+
+function nextOgPackageFiles(metafile: Metafile): CompatibilityPackageFile[] {
+  // Inputs preserve the renderer's resolved imports even when esbuild drops
+  // unused exports. Custom-namespace input keys prefix the real file path.
+  const prefix = `${NEXT_OG_EDGE_NAMESPACE}:`;
+  const renderers = Object.entries(metafile.inputs).filter(([name]) => (
+    name.startsWith(prefix) || isNextOgEdgeEntry(name)
+  )).reverse();
+  return NEXT_OG_WASM_FILES.flatMap((filename) => {
+    const packagePath = ogWasmPackagePath(filename);
+    const renderer = renderers.find(([, input]) => input.imports.some((item) => (
+      item.external && item.path === `../${packagePath}`
+    )));
+    if (!renderer) return [];
+    const [name] = renderer;
+    const importer = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    return [{
+      id: `wasm-module:${packagePath}`,
+      packagePath,
+      sourceAbsPath: path.resolve(path.dirname(importer), filename),
+      mountPath: packagePath.slice("runtime/".length),
+      immutable: true,
+      required: true,
+      nativeModule: "wasm",
+      reason: "Next OG compiled Wasm import",
+    }];
+  });
+}
+
+function createNextOgPlugin(ctx: BuildContext): Plugin {
   return {
     name: "brrrd-next-og",
     setup(build) {
@@ -168,10 +193,8 @@ function createNextOgPlugin(ctx: BuildContext, wasmModules: Map<string, string>)
           return undefined;
         }
         const filename = args.path.slice(2, -"?module".length);
-        const packagePath = `runtime/.brrrd/next-og/${filename}`;
-        wasmModules.set(packagePath, path.join(args.resolveDir, filename));
         // This specifier is relative to bundles/app.js in the sealed artifact.
-        return { path: `../${packagePath}`, external: true };
+        return { path: `../${ogWasmPackagePath(filename)}`, external: true };
       });
     },
   };
@@ -179,7 +202,7 @@ function createNextOgPlugin(ctx: BuildContext, wasmModules: Map<string, string>)
 
 export const nextOgPolicy: CompatibilityPolicy = {
   name: "next-og",
-  plugins: (ctx, wasmModules) => [createNextOgPlugin(ctx, wasmModules)],
+  bundle: (ctx) => ({ plugins: [createNextOgPlugin(ctx)], packageFiles: nextOgPackageFiles }),
   afterBundle(_ctx, metafile) {
     assertNoBundledSharp(metafile);
   },
