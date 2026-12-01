@@ -5,53 +5,7 @@ BUILD_LOG=".adapter-build.log"
 SERVER_LOG=".adapter-server.log"
 DEPLOYMENT_FILE=".brrrd-harness/deployment.json"
 
-persist_diagnostics() {
-  if [[ -z "${GITHUB_WORKSPACE:-}" ]]; then
-    return 0
-  fi
-
-  local digest
-  digest="$(
-    node --input-type=module -e '
-      import crypto from "node:crypto";
-      console.log(crypto.createHash("sha1").update(process.cwd()).digest("hex"));
-    '
-  )"
-  local dest="$GITHUB_WORKSPACE/harness-diagnostics/live/$digest"
-  mkdir -p "$dest"
-  printf '%s\n' "$PWD" > "$dest/source.txt"
-
-  local files=(
-    "$BUILD_LOG"
-    "$SERVER_LOG"
-    "$DEPLOYMENT_FILE"
-    ".next/routes-manifest.json"
-    ".next/prerender-manifest.json"
-    ".next/build-manifest.json"
-    ".next/app-build-manifest.json"
-    ".next/server/app-paths-manifest.json"
-    ".next/server/pages-manifest.json"
-    ".next/server/middleware-manifest.json"
-    "dist/brrrd/manifest.json"
-    "dist/brrrd/adapter-context.json"
-  )
-
-  for file in "${files[@]}"; do
-    if [[ -f "$file" ]]; then
-      local safe_file="$file"
-      safe_file="${safe_file#.}"
-      safe_file="${safe_file//\/./\/}"
-      mkdir -p "$dest/$(dirname "$safe_file")"
-      cp "$file" "$dest/$safe_file"
-    fi
-  done
-
-  if [[ "${BRRRD_HARNESS_COPY_PACKAGE:-0}" == "1" && -d "dist/brrrd" ]]; then
-    rm -rf "$dest/dist/brrrd-package"
-    mkdir -p "$dest/dist"
-    cp -R "dist/brrrd" "$dest/dist/brrrd-package"
-  fi
-}
+source "$(dirname "${BASH_SOURCE[0]}")/harness-diagnostics.sh"
 
 marker_value() {
   local name="$1"
@@ -72,7 +26,7 @@ if [[ -f .next/BUILD_ID ]]; then
   build_id_fallback="$(cat .next/BUILD_ID)"
 fi
 
-persist_diagnostics
+persist_diagnostics live
 
 printf 'BUILD_ID: %s\n' "$(marker_value BUILD_ID "$build_id_fallback")"
 printf 'DEPLOYMENT_ID: %s\n' "$(marker_value DEPLOYMENT_ID undefined)"

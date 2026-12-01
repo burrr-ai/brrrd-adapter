@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   artifactRunDir,
@@ -10,7 +11,9 @@ import {
   harnessEnv,
   parseArgs,
   removeGeneratedResultFiles,
+  resolveExecutable,
   resolveNodeRunner,
+  runHarness,
 } from "../scripts/local-harness.mjs";
 
 function tempDir(name) {
@@ -64,6 +67,40 @@ test("parseArgs supports fixture mode with explicit local paths", () => {
   assert.equal(options.artifactsDir, "/tmp/artifacts");
   assert.equal(options.timeoutMs, "12345");
   assert.equal(options.cleanResults, false);
+});
+
+test("local harness requires an explicit native CLI path and rejects directories", (t) => {
+  const dir = tempDir("brrrd-explicit-cli-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, "brrrd");
+  fs.writeFileSync(bin, "#!/bin/sh\n", { mode: 0o755 });
+  assert.throws(() => resolveExecutable(parseArgs(["group"], { BRRD_BIN: bin })), /set BRRRD_BIN/);
+  assert.throws(() => resolveExecutable({ brrrdBin: dir }), /not a file/);
+  assert.equal(resolveExecutable(parseArgs(["group"], { BRRRD_BIN: bin })), bin);
+});
+
+test("dry run keeps Next results and omits inherited app environment", async (t) => {
+  const nextDir = fakeNextCheckout();
+  const artifactsDir = tempDir("brrrd-dry-run-");
+  for (const dir of [nextDir, artifactsDir]) {
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  }
+  const results = path.join(nextDir, "test", "fixture.results.json");
+  fs.writeFileSync(results, "{}");
+  const saved = process.env.BRRRD_ENV_TEST_VALUE;
+  process.env.BRRRD_ENV_TEST_VALUE = "app-env-fixture";
+  t.after(() => {
+    if (saved === undefined) delete process.env.BRRRD_ENV_TEST_VALUE;
+    else process.env.BRRRD_ENV_TEST_VALUE = saved;
+  });
+  const printed = t.mock.method(console, "log", () => {});
+  const options = parseArgs([
+    "group", "--next-dir", nextDir, "--artifacts-dir", artifactsDir,
+    "--brrrd-bin", process.execPath, "--dry-run", "--clean-results",
+  ], {});
+  assert.equal(await runHarness(options), 0);
+  assert.equal(fs.readFileSync(results, "utf8"), "{}");
+  assert.equal(JSON.parse(printed.mock.calls[0].arguments[0]).env.BRRRD_ENV_TEST_VALUE, undefined);
 });
 
 test("parseArgs enables explicit result cleanup for serial harness runs", () => {
@@ -272,7 +309,7 @@ test("harnessEnv wires official deploy scripts and bundler axis", () => {
     artifactsDir: "/tmp/artifacts",
   });
 
-  assert.equal(env.ADAPTER_DIR.endsWith("brrrd-adapter"), true);
+  assert.equal(env.ADAPTER_DIR, path.resolve(fileURLToPath(new URL("..", import.meta.url))));
   assert.match(env.NEXT_TEST_DEPLOY_SCRIPT_PATH, /scripts\/e2e-deploy\.sh$/);
   assert.match(env.NEXT_TEST_DEPLOY_LOGS_SCRIPT_PATH, /scripts\/e2e-logs\.sh$/);
   assert.match(env.NEXT_TEST_CLEANUP_SCRIPT_PATH, /scripts\/e2e-cleanup\.sh$/);

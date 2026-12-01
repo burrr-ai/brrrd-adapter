@@ -2,11 +2,11 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 
+import { manifestArtifacts, type ArtifactPlan } from "./artifact-planner.js";
 import type { NextBuildModel } from "./model.js";
 import type {
-  BrrrdArtifact,
+  BrrrdArtifactProvenance,
   BrrrdCompatibilityReport,
-  BrrrdEdgeFunction,
   BrrrdImagesConfig,
   BrrrdLocalImagePattern,
   BrrrdManifest,
@@ -113,16 +113,23 @@ export function writeManifest(
   routes: BrrrdRoute[],
   env: Record<string, string>,
   routing: BrrrdRouting,
-  artifacts: BrrrdArtifact[],
+  artifactPlan: ArtifactPlan,
   compatibility: BrrrdCompatibilityReport,
   appBundle: string | undefined,
   middleware?: BrrrdMiddleware,
-  edgeFunctions?: Record<string, BrrrdEdgeFunction>,
   pprPages: string[] = [],
   preview?: BrrrdPreviewConfig | null,
 ): void {
+  const wasmModules = artifactPlan.items
+    .filter((item) => item.nativeModule === "wasm")
+    .map((item) => item.packagePath)
+    .sort();
   const manifest: BrrrdManifest = {
     schemaVersion: 6,
+    execution: {
+      abi: "workerd-node-v1",
+      ...(wasmModules.length ? { wasmModulesV1: wasmModules } : {}),
+    },
     build: {
       buildId: model.buildId,
       deploymentId: deploymentId(),
@@ -139,16 +146,27 @@ export function writeManifest(
     env,
     images: imageConfig(model.config),
     ...(preview ? { preview } : {}),
-    artifacts,
+    artifacts: manifestArtifacts(artifactPlan),
     compatibility,
     routing,
     middleware,
-    edgeFunctions,
     pprPages,
   };
 
-  fs.writeFileSync(
-    path.join(outDir, "manifest.json"),
-    JSON.stringify(manifest, null, 2),
-  );
+  // Compact: the runtime parses every byte and charges it to node memory.
+  fs.writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(manifest));
+}
+
+/** Build-local provenance beside the package; `brrrd-fleet deploy` never uploads it. */
+export function artifactProvenancePath(outDir: string): string {
+  return path.join(path.dirname(outDir), "brrrd-diagnostics", "artifacts.json");
+}
+
+export function writeArtifactProvenance(
+  outDir: string,
+  provenance: BrrrdArtifactProvenance[],
+): void {
+  const file = artifactProvenancePath(outDir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(provenance, null, 2));
 }

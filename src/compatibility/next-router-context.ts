@@ -69,5 +69,5 @@ exports.default = { RouterContext };
 
 export const nextRouterContextPolicy: CompatibilityPolicy = {
   name: "next-router-context-singleton",
-  plugins: (ctx) => [createNextRouterContextPlugin(ctx)],
+  bundle: (ctx) => ({ plugins: [createNextRouterContextPlugin(ctx)] }),
 };

@@ -1,11 +1,38 @@
-import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { NextConfigComplete } from "next/dist/server/config-shared.js";
-import { hostPathToPosix } from "./posix-path.js";
+import { fileURLToPath } from "node:url";
 
-const require = createRequire(import.meta.url);
-const SUPPORT_DIR = path.join("node_modules", ".cache", "@brrrd", "adapter");
+import type { NextConfigComplete } from "next/dist/server/config-shared.js";
+
+import { hostPathToPosix } from "./posix-path.js";
+import { applyPostponedStateLimit } from "./postponed-state-limit.js";
+
+const SUPPORT_DIR = "node_modules/.cache/@brrrd/adapter";
+const USE_CACHE_SOURCE = "use-cache-handler.mjs";
+
+function cacheSupportFile(name: string, sourceName: string) {
+  const filename = `${name}.mjs`;
+  return {
+    name,
+    filename,
+    relative: `${SUPPORT_DIR}/${filename}`,
+    source: fileURLToPath(new URL(`../runtime/${sourceName}`, import.meta.url)),
+  };
+}
+
+// brrrd's workerd-node-v1 admission checks these exact artifact paths.
+export const useCacheSupport = cacheSupportFile("cache-handler", USE_CACHE_SOURCE);
+export const incrementalCacheSupport = cacheSupportFile("cache-handler-legacy", "incremental-cache-handler.mjs");
+export const cacheSupportFiles = [
+  useCacheSupport,
+  incrementalCacheSupport,
+  cacheSupportFile("cache-tags", "cache-tags.mjs"),
+];
+
+export function incrementalCacheArtifactContents(): Buffer {
+  const source = fs.readFileSync(incrementalCacheSupport.source, "utf8");
+  return Buffer.from(source.replace(`./${USE_CACHE_SOURCE}`, `./${useCacheSupport.filename}`));
+}
 
 type BuildBundler = "webpack" | "turbopack";
 type ModifyConfigContext = {
@@ -25,30 +52,11 @@ function envFlag(name: string): boolean | undefined {
   return true;
 }
 
-function envTurbopackMode(): boolean | undefined {
-  const value = process.env.TURBOPACK?.toLowerCase();
-  if (value === undefined || value === "") {
-    return undefined;
-  }
-  if (["0", "false", "no", "off"].includes(value)) {
-    return false;
-  }
-  return true;
-}
-
 function cliFlag(name: string): boolean {
   return process.argv.some((arg) => arg === name || arg.startsWith(`${name}=`));
 }
 
-function nextMajor(version: string): number | undefined {
-  const match = /^(\d+)/.exec(version);
-  if (!match) {
-    return undefined;
-  }
-  return Number(match[1]);
-}
-
-export function detectBuildBundler(ctx: { nextVersion: string }): BuildBundler {
+export function detectBuildBundler(): BuildBundler {
   if (envFlag("IS_WEBPACK_TEST")) {
     return "webpack";
   }
@@ -56,7 +64,7 @@ export function detectBuildBundler(ctx: { nextVersion: string }): BuildBundler {
     return "turbopack";
   }
 
-  const turbopackMode = envTurbopackMode();
+  const turbopackMode = envFlag("TURBOPACK");
   if (turbopackMode !== undefined) {
     return turbopackMode ? "turbopack" : "webpack";
   }
@@ -68,68 +76,40 @@ export function detectBuildBundler(ctx: { nextVersion: string }): BuildBundler {
     return "turbopack";
   }
 
-  return (nextMajor(ctx.nextVersion) ?? 0) >= 16 ? "turbopack" : "webpack";
+  return "turbopack";
 }
 
-function supportsModernCacheHandlerInjection(ctx: { nextVersion: string }): boolean {
-  return detectBuildBundler(ctx) === "webpack";
-}
-
-function materializeSupportFile(projectDir: string, variant: string): string {
-  const source = require.resolve(`@brrrd/adapter/${variant}`);
-  const target = path.join(projectDir, SUPPORT_DIR, `${variant}.mjs`);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-
-  const sourceBytes = fs.readFileSync(source);
-  let shouldWrite = true;
-  try {
-    shouldWrite = !fs.readFileSync(target).equals(sourceBytes);
-  } catch {
-    shouldWrite = true;
+export function materializeCacheSupport(projectDir: string): string {
+  const targetDir = path.join(projectDir, SUPPORT_DIR);
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const file of cacheSupportFiles) {
+    const sourceBytes = file === incrementalCacheSupport
+      ? incrementalCacheArtifactContents()
+      : fs.readFileSync(file.source);
+    const target = path.join(targetDir, file.filename);
+    const current = fs.existsSync(target) ? fs.readFileSync(target) : undefined;
+    if (!current?.equals(sourceBytes)) fs.writeFileSync(target, sourceBytes);
   }
-  if (shouldWrite) {
-    fs.writeFileSync(target, sourceBytes);
-  }
-
-  // Hand Next a `/`-separated path. Next still re-derives the
-  // required-server-files.json entry with the host's path.relative, so the
-  // artifact planner normalizes that manifest too; this keeps the value we
-  // inject from adding Windows separators anywhere else in the build output.
-  return hostPathToPosix(target);
-}
-
-function resolveProjectDir(ctx: ModifyConfigContext): string {
-  return ctx.projectDir ?? process.cwd();
+  return targetDir;
 }
 
 export function modifyConfig(
   config: NextConfigComplete,
   ctx: ModifyConfigContext,
 ): NextConfigComplete {
-  const projectDir = resolveProjectDir(ctx);
-  const modernCacheHandler = materializeSupportFile(projectDir, "cache-handler");
-  const legacyCacheHandler = materializeSupportFile(projectDir, "cache-handler-legacy");
+  const projectDir = ctx.projectDir ?? process.cwd();
+  const support = materializeCacheSupport(projectDir);
 
-  // Modern `cacheHandlers` expects handler objects. The module is safe to import
-  // during `next build` and delegates to brrrd cache ops inside the isolate.
-  //
-  // Next 16.3 canary currently fails Turbopack Edge app-route builds when this
-  // hook injects non-empty `cacheHandlers` into the edge-app-route template.
-  // Keep legacy cache support enabled everywhere, and register the modern
-  // handler only for bundlers with known-safe template expansion.
-  if (supportsModernCacheHandlerInjection(ctx)) {
-    config.cacheHandlers = config.cacheHandlers ?? {};
-    if (!config.cacheHandlers.default) {
-      config.cacheHandlers.default = modernCacheHandler;
-    }
+  // Next 16.4.6's Turbopack Edge template cannot parse an injected cacheHandlers
+  // config. Let Next use its build cache so the adapter can report Edge outputs
+  // together. The workerd dispatcher installs its shared handler on both bundlers.
+  if (detectBuildBundler() === "webpack") {
+    config.cacheHandlers ??= {};
+    config.cacheHandlers.default ||= hostPathToPosix(path.join(support, useCacheSupport.filename));
   }
-  // Legacy IncrementalCache interface — for unstable_cache, fetch revalidate, and page ISR.
-  if (!config.cacheHandler) {
-    config.cacheHandler = legacyCacheHandler;
-  }
-
-  // Do not set output: 'standalone'.
-  // The Adapter API provides per-route output (filePath + assets), so standalone is not needed.
+  // Next's IncrementalCache interface handles ISR, unstable_cache and fetch caching.
+  config.cacheHandler ||= hostPathToPosix(path.join(support, incrementalCacheSupport.filename));
+  applyPostponedStateLimit(config, projectDir);
 
   return config;
 }

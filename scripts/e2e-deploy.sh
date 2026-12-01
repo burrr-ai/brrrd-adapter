@@ -17,37 +17,13 @@ die() {
   exit 1
 }
 
-persist_diagnostics() {
-  if [[ -z "${GITHUB_WORKSPACE:-}" ]]; then
-    return 0
-  fi
-
-  local digest
-  digest="$(
-    node --input-type=module -e '
-      import crypto from "node:crypto";
-      console.log(crypto.createHash("sha1").update(process.cwd()).digest("hex"));
-    ' 2>/dev/null || printf unknown
-  )"
-  local dest="$GITHUB_WORKSPACE/harness-diagnostics/deploy-failed/$digest"
-  mkdir -p "$dest"
-  printf '%s\n' "$PWD" > "$dest/source.txt"
-
-  for file in "$BUILD_LOG" "$SERVER_LOG" "$DEPLOYMENT_FILE"; do
-    if [[ -f "$file" ]]; then
-      local safe_file="$file"
-      safe_file="${safe_file#.}"
-      safe_file="${safe_file//\/./\/}"
-      mkdir -p "$dest/$(dirname "$safe_file")"
-      cp "$file" "$dest/$safe_file"
-    fi
-  done
-}
+source "$(dirname "${BASH_SOURCE[0]}")/harness-diagnostics.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/harness-process.sh"
 
 cleanup_on_error() {
   local status=$?
   if [[ "$status" -ne 0 ]]; then
-    persist_diagnostics || true
+    persist_diagnostics deploy-failed || true
     if [[ -n "${PID:-}" ]] && kill -0 "$PID" 2>/dev/null; then
       kill "$PID" 2>/dev/null || true
     fi
@@ -118,13 +94,14 @@ ensure_python_command() {
     return 0
   fi
 
-  mkdir -p "$HARNESS_DIR/bin"
-  cat >"$HARNESS_DIR/bin/python" <<EOF
+  local python_bin_dir="$HARNESS_DIR/python-bin"
+  mkdir -p "$python_bin_dir"
+  cat >"$python_bin_dir/python" <<EOF
 #!/usr/bin/env bash
 exec "$python3_bin" "\$@"
 EOF
-  chmod +x "$HARNESS_DIR/bin/python"
-  export PATH="$HARNESS_DIR/bin:$PATH"
+  chmod +x "$python_bin_dir/python"
+  export PATH="$python_bin_dir:$PATH"
 }
 
 ensure_pnpm_build_policy() {
@@ -173,38 +150,13 @@ EOF
   export PATH="$HARNESS_DIR/bin:$PATH"
 }
 
-resolve_brrrd_bin() {
-  if [[ -n "${BRRRD_BIN:-}" ]]; then
-    [[ -x "$BRRRD_BIN" ]] || die "BRRRD_BIN is not executable: $BRRRD_BIN"
-    printf '%s\n' "$BRRRD_BIN"
-    return 0
-  fi
-
-  local candidate
-  for candidate in \
-    "$ADAPTER_DIR/../brrrd/target/debug/brrrd" \
-    "$ADAPTER_DIR/../brrrd/target/release/brrrd" \
-    "${GITHUB_WORKSPACE:-}/brrrd/target/debug/brrrd" \
-    "${GITHUB_WORKSPACE:-}/brrrd/target/release/brrrd"
-  do
-    if [[ -n "$candidate" && -x "$candidate" ]]; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
-  done
-
-  if command -v brrrd >/dev/null 2>&1; then
-    command -v brrrd
-    return 0
-  fi
-
-  die "brrrd binary not found. Set BRRRD_BIN or checkout/build ../brrrd."
-}
-
 start_brrrd() {
   local rust_log="${BRRRD_RUST_LOG:-${RUST_LOG:-info}}"
   local env_args=("RUST_LOG=$rust_log")
-  local command=("$BRRRD_BIN" "$PACKAGE_DIR" --listen "127.0.0.1:$PORT")
+  local command=(
+    "$BRRRD_BIN" "$PACKAGE_DIR" --listen "127.0.0.1:$PORT"
+    --cache-dir "$HARNESS_DIR/cache" --artifact-cache-dir "$HARNESS_DIR/artifact-cache"
+  )
   if [[ -n "${BRRRD_ARGS:-}" ]]; then
     # shellcheck disable=SC2206
     local brrrd_args=(${BRRRD_ARGS})
@@ -250,22 +202,6 @@ write_package_dependency() {
   '
 }
 
-resolve_installed_adapter() {
-  node --input-type=module -e '
-    import { createRequire } from "node:module";
-    const require = createRequire(`${process.cwd()}/package.json`);
-    console.log(require.resolve("@brrrd/adapter"));
-  '
-}
-
-resolve_adapter_entry() {
-  if [[ -f "$ADAPTER_DIR/dist/index.js" ]]; then
-    printf '%s\n' "$ADAPTER_DIR/dist/index.js"
-    return
-  fi
-  resolve_installed_adapter
-}
-
 wait_until_ready() {
   local url="$1"
   local pid="$2"
@@ -279,8 +215,8 @@ wait_until_ready() {
       tail -200 "$SERVER_LOG" >&2 || true
       return 1
     fi
-    code="$(curl -sS -o /dev/null -w '%{http_code}' "$url/" 2>/dev/null || true)"
-    if [[ -n "$code" && "$code" != "000" ]]; then
+    code="$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' "$url/_brrrd/readyz" 2>/dev/null || true)"
+    if [[ "$code" == "200" ]]; then
       return 0
     fi
     sleep "$delay"
@@ -292,6 +228,10 @@ wait_until_ready() {
 }
 
 [[ -f package.json ]] || die "e2e-deploy.sh must run from an isolated Next app directory"
+[[ -n "${BRRRD_BIN:-}" ]] || die "Set BRRRD_BIN to the native brrrd CLI path"
+[[ -f "$BRRRD_BIN" && -x "$BRRRD_BIN" ]] || die "BRRRD_BIN is not an executable file: $BRRRD_BIN"
+# A bare filename is a path relative to the app, never a PATH lookup.
+[[ "$BRRRD_BIN" == /* ]] || BRRRD_BIN="$APP_DIR/$BRRRD_BIN"
 
 mkdir -p "$HARNESS_DIR"
 : >"$BUILD_LOG"
@@ -301,28 +241,13 @@ ADAPTER_DIR="${ADAPTER_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 ADAPTER_DIR="$(cd "$ADAPTER_DIR" && pwd)"
 export ADAPTER_DIR
 
-if [[ ! -f "$ADAPTER_DIR/dist/index.js" ]]; then
-  ADAPTER_PM="${ADAPTER_PM:-npm}"
-  case "$ADAPTER_PM" in
-    npm)
-      run_logged "install local adapter dependencies" npm --prefix "$ADAPTER_DIR" install
-      run_logged "compile local adapter" npm --prefix "$ADAPTER_DIR" run build
-      ;;
-    pnpm)
-      run_logged "install local adapter dependencies" pnpm --dir "$ADAPTER_DIR" install --frozen-lockfile
-      run_logged "compile local adapter" pnpm --dir "$ADAPTER_DIR" build
-      ;;
-    *)
-      die "unsupported ADAPTER_PM: $ADAPTER_PM"
-      ;;
-  esac
-fi
+[[ -f "$ADAPTER_DIR/dist/index.js" ]] || die "Build the adapter first with pnpm build in $ADAPTER_DIR"
 
 PM="${PACKAGE_MANAGER:-$(detect_package_manager)}"
 write_package_dependency
 pm_install
 
-NEXT_ADAPTER_PATH="${NEXT_ADAPTER_PATH:-$(resolve_adapter_entry)}"
+NEXT_ADAPTER_PATH="${NEXT_ADAPTER_PATH:-$ADAPTER_DIR/dist/index.js}"
 export NEXT_ADAPTER_PATH
 export NEXT_TELEMETRY_DISABLED="${NEXT_TELEMETRY_DISABLED:-1}"
 export NEXT_PRIVATE_TEST_MODE="${NEXT_PRIVATE_TEST_MODE:-e2e}"
@@ -335,7 +260,6 @@ pm_build
 PACKAGE_DIR="${BRRRD_PACKAGE_DIR:-dist/brrrd}"
 [[ -f "$PACKAGE_DIR/manifest.json" ]] || die "next build did not produce $PACKAGE_DIR/manifest.json"
 
-BRRRD_BIN="$(resolve_brrrd_bin)"
 PORT="${BRRRD_HARNESS_PORT:-$(pick_port)}"
 URL="http://127.0.0.1:$PORT"
 BUILD_ID="$(cat .next/BUILD_ID 2>/dev/null || printf 'undefined')"
@@ -350,8 +274,10 @@ IMMUTABLE_ASSET_TOKEN="${BRRRD_IMMUTABLE_ASSET_TOKEN:-undefined}"
 } >>"$BUILD_LOG"
 
 start_brrrd
+PROCESS_IDENTITY="$(harness_process_identity "$PID")" || die "brrrd exited before recording deployment"
 
 PID="$PID" \
+PROCESS_IDENTITY="$PROCESS_IDENTITY" \
 URL="$URL" \
 PORT="$PORT" \
 DEPLOYMENT_ID="$DEPLOYMENT_ID" \
@@ -364,6 +290,7 @@ node --input-type=module -e '
   import fs from "node:fs";
   const data = {
     pid: Number(process.env.PID),
+    processIdentity: process.env.PROCESS_IDENTITY,
     url: process.env.URL,
     port: Number(process.env.PORT),
     deploymentId: process.env.DEPLOYMENT_ID,

@@ -1,14 +1,25 @@
 import type { Metafile, Plugin } from "esbuild";
-import type { BuildContext } from "../types.js";
+import type { BrrrdArtifact, BuildContext } from "../types.js";
 
 export type CompatibilityTracedOutput = {
   filePath?: string;
   assets?: Record<string, string>;
 };
 
+export type CompatibilityPackageFile = Omit<BrrrdArtifact, "kind"> & {
+  sourceAbsPath: string;
+  reason: string;
+  nativeModule?: "wasm";
+};
+
+export type CompatibilityBundle = {
+  plugins: Plugin[];
+  packageFiles?(metafile: Metafile): CompatibilityPackageFile[];
+};
+
 export type CompatibilityPolicy = {
   name: string;
-  plugins(ctx: BuildContext): Plugin[];
+  bundle(ctx: BuildContext): CompatibilityBundle;
   afterBundle?(ctx: BuildContext, metafile: Metafile | undefined): void;
   shouldIgnoreNativeAsset?(
     assetPath: string,

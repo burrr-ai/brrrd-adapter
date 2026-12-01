@@ -102,7 +102,6 @@ export type NormalizedOutput = {
   pagesRoutePath?: string;
   assets: Record<string, string>;
   wasmAssets: Record<string, string>;
-  edgeRuntime?: RawAdapterOutput["edgeRuntime"];
   config: Record<string, unknown>;
   immutableHash?: string;
   fallback?: RawAdapterOutput["fallback"];
@@ -141,11 +140,6 @@ export type NextBuildModel = {
     staticFiles: NormalizedOutput[];
   };
 };
-
-function isInsideDir(filePath: string, dir: string): boolean {
-  const rel = path.relative(dir, filePath);
-  return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel);
-}
 
 export function normalizeIndexUrlPath(pathname: string): string {
   if (pathname === "/index") return "/";
@@ -246,7 +240,6 @@ function normalizeOutput(
     ...(pagesRoutePath ? { pagesRoutePath } : {}),
     assets: raw.assets ?? {},
     wasmAssets: raw.wasmAssets ?? {},
-    edgeRuntime: raw.edgeRuntime,
     config: raw.config ?? {},
     immutableHash: raw.immutableHash,
     fallback: raw.fallback,

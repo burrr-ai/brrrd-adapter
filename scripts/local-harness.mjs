@@ -8,19 +8,6 @@ const scriptPath = fileURLToPath(import.meta.url);
 const adapterDir = path.resolve(path.dirname(scriptPath), "..");
 const defaultArtifactsRoot = path.join(path.dirname(adapterDir), ".brrrd-local-harness");
 
-const defaultNextDirCandidates = [
-  process.env.NEXT_DIR,
-  process.env.NEXTJS_DIR,
-  "/Users/ggm/work/next.js",
-  "/Users/ggm/work/nextjs",
-].filter(Boolean);
-
-const defaultBrrrdBinCandidates = [
-  process.env.BRRRD_BIN,
-  "/Users/ggm/work/brrrd/target/debug/brrrd",
-  "/Users/ggm/work/brrrd/target/release/brrrd",
-].filter(Boolean);
-
 function usage() {
   return `Usage:
   npm run harness:fixture -- --fixture test/e2e/path/to/test.ts [options]
@@ -29,8 +16,8 @@ function usage() {
   node scripts/local-harness.mjs group --group 1/64 [options]
 
 Options:
-  --next-dir <path>      Next.js checkout path. Default: NEXT_DIR, NEXTJS_DIR, /Users/ggm/work/next.js, /Users/ggm/work/nextjs.
-  --brrrd-bin <path>     brrrd binary path. Default: BRRRD_BIN or /Users/ggm/work/brrrd/target/debug/brrrd.
+  --next-dir <path>      Required Next.js checkout path (or set NEXT_DIR).
+  --brrrd-bin <path>     Required native brrrd CLI path (or set BRRRD_BIN).
   --bundler <name>       webpack, turbopack, or next-default. Default: webpack.
   --node-version <ver>   Node version for Next tests. Default: Next checkout .node-version; use "current" to disable.
   --fixture <path>       Next fixture test file path, relative to next-dir or absolute.
@@ -65,14 +52,14 @@ export function parseArgs(argv, env = process.env) {
 
   const options = {
     mode,
-    nextDir: env.NEXT_DIR || env.NEXTJS_DIR || null,
-    brrrdBin: env.BRRRD_BIN || env.BRRD_BIN || null,
+    nextDir: env.NEXT_DIR || null,
+    brrrdBin: env.BRRRD_BIN || null,
     bundler: "webpack",
     nodeVersion: env.BRRRD_HARNESS_NODE_VERSION || env.BRRRD_LOCAL_HARNESS_NODE_VERSION || null,
     fixture: null,
     group: null,
     concurrency: "1",
-    artifactsDir: env.BRRRD_HARNESS_ARTIFACTS_DIR || env.BRRD_HARNESS_ARTIFACTS_DIR || null,
+    artifactsDir: env.BRRRD_HARNESS_ARTIFACTS_DIR || null,
     name: null,
     timeoutMs: env.BRRRD_LOCAL_HARNESS_TIMEOUT_MS || env.BRRRD_HARNESS_TIMEOUT_MS || "3600000",
     testNamePattern: null,
@@ -183,32 +170,22 @@ export function parseArgs(argv, env = process.env) {
   return options;
 }
 
-function firstExistingFile(candidates) {
-  return candidates.find((candidate) => candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile());
-}
-
-function firstExistingDir(candidates) {
-  return candidates.find((candidate) => candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory());
-}
-
 export function resolveExecutable(options) {
-  const brrrdBin = options.brrrdBin
-    ? path.resolve(options.brrrdBin)
-    : firstExistingFile(defaultBrrrdBinCandidates);
-  if (!brrrdBin) {
-    throw new Error("brrrd binary not found. Pass --brrrd-bin or set BRRRD_BIN.");
+  if (!options.brrrdBin) {
+    throw new Error("Pass --brrrd-bin or set BRRRD_BIN to the native brrrd CLI path.");
+  }
+  const brrrdBin = path.resolve(options.brrrdBin);
+  if (!fs.statSync(brrrdBin, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Native brrrd CLI is not a file: ${brrrdBin}`);
   }
   fs.accessSync(brrrdBin, fs.constants.X_OK);
   return brrrdBin;
 }
 
 export function resolveNextDir(options) {
-  const nextDir = options.nextDir
-    ? path.resolve(options.nextDir)
-    : firstExistingDir(defaultNextDirCandidates);
-  if (!nextDir) {
-    throw new Error("Next.js checkout not found. Pass --next-dir or set NEXT_DIR.");
-  }
+  const value = options.nextDir || process.env.NEXT_DIR;
+  if (!value) throw new Error("Pass --next-dir or set NEXT_DIR to the Next.js checkout.");
+  const nextDir = path.resolve(value);
   const runTests = path.join(nextDir, "run-tests.js");
   if (!fs.existsSync(runTests)) {
     throw new Error(`Next checkout is missing run-tests.js: ${nextDir}`);
@@ -302,7 +279,7 @@ export function artifactRunDir(options) {
   return path.join(root, `${timestamp()}-${sanitizeLabel(label)}`);
 }
 
-export function harnessEnv({ options, nextDir, brrrdBin, artifactsDir }) {
+export function harnessEnv({ options, brrrdBin, artifactsDir }) {
   const tmpDir = path.join(artifactsDir, "tmp");
   fs.mkdirSync(tmpDir, { recursive: true });
   const env = {
@@ -339,8 +316,6 @@ export function harnessEnv({ options, nextDir, brrrdBin, artifactsDir }) {
     env.BRRRD_HARNESS_CAPTURE_CONTEXT = "1";
     env.BRRRD_ADAPTER_DEBUG_CONTEXT = "1";
   }
-  env.BRRRD_LOCAL_HARNESS_NEXT_DIR = nextDir;
-  env.BRRRD_LOCAL_HARNESS_ARTIFACTS_DIR = artifactsDir;
   return env;
 }
 
@@ -400,20 +375,12 @@ function writeJson(file, data) {
 }
 
 function printDryRun({ invocation, env, artifactsDir }) {
-  const shownEnv = Object.fromEntries(
-    Object.entries(env)
-      .filter(([key]) => key.startsWith("NEXT_")
-        || key.startsWith("BRRRD")
-        || key === "ADAPTER_DIR"
-        || key === "GITHUB_WORKSPACE"
-        || key === "TMPDIR"
-        || key === "TEMP"
-        || key === "TMP"
-        || key === "IS_WEBPACK_TEST"
-        || key === "IS_TURBOPACK_TEST"
-        || key === "HEADLESS"
-        || key === "TRACE_PLAYWRIGHT"),
-  );
+  const keys = [
+    "ADAPTER_DIR", "BRRRD_BIN", "NEXT_TEST_MODE", "NEXT_TEST_DEPLOY_SCRIPT_PATH",
+    "NEXT_TEST_DEPLOY_LOGS_SCRIPT_PATH", "NEXT_TEST_CLEANUP_SCRIPT_PATH",
+    "NEXT_EXTERNAL_TESTS_FILTERS", "IS_WEBPACK_TEST", "IS_TURBOPACK_TEST", "TMPDIR",
+  ];
+  const shownEnv = Object.fromEntries(keys.filter((key) => key in env).map((key) => [key, env[key]]));
   console.log(JSON.stringify({
     cwd: invocation.cwd,
     command: invocation.command,
@@ -524,11 +491,11 @@ function runProcess(invocation, env, timeoutMs, logFiles = {}) {
 }
 
 export async function runHarness(options) {
-  const nextDir = resolveNextDir(options);
   const brrrdBin = resolveExecutable(options);
+  const nextDir = resolveNextDir(options);
   const artifactsDir = artifactRunDir(options);
   fs.mkdirSync(artifactsDir, { recursive: true });
-  const resultFileCleanup = options.cleanResults
+  const resultFileCleanup = options.cleanResults && !options.dryRun
     ? removeGeneratedResultFiles(nextDir)
     : { removed: 0, skipped: true };
   if (options.cleanResults && resultFileCleanup.removed > 0) {
@@ -537,7 +504,7 @@ export async function runHarness(options) {
     );
   }
 
-  const env = harnessEnv({ options, nextDir, brrrdBin, artifactsDir });
+  const env = harnessEnv({ options, brrrdBin, artifactsDir });
   const nodeRunner = resolveNodeRunner(options, nextDir);
   const invocation = buildInvocation(options, nextDir, nodeRunner);
   const metadata = {

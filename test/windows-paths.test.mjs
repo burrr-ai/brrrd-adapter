@@ -170,16 +170,22 @@ test("onBuildComplete packages a Windows-built required-server-files.json with P
     "utf8",
   );
   const parsed = JSON.parse(packaged);
-  assert.equal(parsed.config.cacheHandler, "../node_modules/.cache/@brrrd/adapter/cache-handler-legacy.mjs");
-  assert.equal(parsed.config.cacheHandlers.default, "../node_modules/.cache/@brrrd/adapter/cache-handler.mjs");
+  assert.equal(parsed.config.cacheHandler, "/bundle/runtime/node_modules/.cache/@brrrd/adapter/cache-handler-legacy.mjs");
+  assert.equal(parsed.config.cacheHandlers.default, "/bundle/runtime/node_modules/.cache/@brrrd/adapter/cache-handler.mjs");
   assert.equal(parsed.config.deploymentId, "dpl_test");
+  assert.equal(parsed.relativeAppDir, "apps/web");
+  assert.deepEqual(parsed.files, [".next/routes-manifest.json", ".next/server/middleware-manifest.json"]);
   assert.deepEqual(parsed.ignore, [ESCAPED_IGNORE]);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(outDir, "manifest.json"), "utf8"));
   const artifact = manifest.artifacts.find((item) => item.id === "runtime-root:required-server-files.json");
   assert.ok(artifact);
   assert.equal(artifact.packagePath, "runtime/.next/required-server-files.json");
-  assert.equal(artifact.sourcePath, ".next/required-server-files.json");
+  const provenance = JSON.parse(fs.readFileSync(
+    path.join(path.dirname(outDir), "brrrd-diagnostics", "artifacts.json"),
+    "utf8",
+  ));
+  assert.equal(provenance.find((item) => item.id === artifact.id)?.sourcePath, ".next/required-server-files.json");
   for (const item of manifest.artifacts) {
     assert.equal(item.packagePath.includes("\\"), false, item.packagePath);
     assert.equal(item.mountPath.includes("\\"), false, item.mountPath);
