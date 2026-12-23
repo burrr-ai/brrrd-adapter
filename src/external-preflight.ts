@@ -72,11 +72,13 @@ function walkFiles(root: string, predicate: (file: string) => boolean): string[]
   return out;
 }
 
-/** Scan the built runtime tree for synthetic alias specifiers. */
+/** Scan the built runtime tree and app bundle for synthetic alias specifiers. */
 export function collectSyntheticAliasRefs(outDir: string): SyntheticAliasRef[] {
-  const runtimeDir = path.join(outDir, "runtime");
   const refs = new Map<string, SyntheticAliasRef>();
-  const files = walkFiles(runtimeDir, (f) => /\.(js|mjs|cjs)$/.test(f));
+  // Turbopack chunks linked into the app bundle exist only under bundles/.
+  const files = ["runtime", "bundles"].flatMap((dir) => (
+    walkFiles(path.join(outDir, dir), (f) => /\.(js|mjs|cjs)$/.test(f))
+  ));
   for (const file of files) {
     let source: string;
     try {

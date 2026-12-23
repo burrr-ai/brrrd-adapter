@@ -553,6 +553,26 @@ function prerenderCacheMetadata(model: NextBuildModel): ArtifactPlanItem {
   });
 }
 
+// Per-entry files Next writes beside each App Router entry and never opens while
+// serving. `.nft.json` is the build-time file trace. Turbopack also writes one
+// partial manifest per entry and merges them into the root manifests that
+// `RouteModule.loadManifests` reads: `build-manifest.json`,
+// `server/app-paths-manifest.json`, `server/next-font-manifest.json` and
+// `server/server-reference-manifest.json`. The per-entry
+// `react-loadable-manifest.json` is not in this list: Turbopack builds read it
+// from the entry directory at runtime.
+const BUILD_ONLY_APP_ENTRY_MANIFESTS = new Set([
+  "app-paths-manifest.json",
+  "build-manifest.json",
+  "next-font-manifest.json",
+  "server-reference-manifest.json",
+]);
+
+function isBuildOnlyAppJson(filePath: string): boolean {
+  const name = path.basename(filePath);
+  return name.endsWith(".nft.json") || BUILD_ONLY_APP_ENTRY_MANIFESTS.has(name);
+}
+
 function appPrerenderRuntimeArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
   const serverDir = path.join(model.distDir, "server");
   const appDir = path.join(serverDir, "app");
@@ -560,8 +580,8 @@ function appPrerenderRuntimeArtifacts(model: NextBuildModel): ArtifactPlanItem[]
   const items: ArtifactPlanItem[] = [];
   const shouldCopy = (filePath: string) => {
     const ext = path.extname(filePath);
-    return ext === ".html" || ext === ".meta" || ext === ".rsc"
-      || ext === ".body" || ext === ".json";
+    if (ext === ".json") return !isBuildOnlyAppJson(filePath);
+    return ext === ".html" || ext === ".meta" || ext === ".rsc" || ext === ".body";
   };
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -1268,6 +1288,70 @@ function omitNextServerSourceMaps(
   });
 }
 
+// Chunks that Next entries outside the app bundle load from the runtime
+// filesystem. Next requires `server/instrumentation.js` by path, and that file
+// starts its own Turbopack runtime, which reads its chunks from disk. Each such
+// entry names its chunks in the `.nft.json` trace beside it.
+function filesystemEntryTraces(
+  distDir: string,
+  bundledEntries: ReadonlySet<string>,
+): Set<string> {
+  const serverDir = path.join(distDir, "server");
+  const chunkRoot = path.join(serverDir, "chunks");
+  const traced = new Set<string>();
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (abs !== chunkRoot) walk(abs);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith(".nft.json")) continue;
+      if (bundledEntries.has(path.resolve(abs.slice(0, -".nft.json".length)))) continue;
+      const files = readJsonIfExists(abs)?.files;
+      if (!Array.isArray(files)) continue;
+      for (const rel of files) {
+        if (typeof rel === "string" && rel.length > 0) traced.add(path.resolve(dir, rel));
+      }
+    }
+  };
+  walk(serverDir);
+  return traced;
+}
+
+// The app bundle already carries every chunk the Turbopack node graph links and
+// loads it from that graph. Shipping the same chunk again at both runtime chunk
+// locations only adds bytes, unless a filesystem-loaded entry also needs it.
+function omitLinkedServerChunks(
+  items: ArtifactPlanItem[],
+  distDir: string,
+  linkedFiles: readonly string[],
+  bundledEntries: readonly string[],
+): ArtifactPlanItem[] {
+  if (linkedFiles.length === 0) return items;
+  const chunkRoot = path.join(distDir, "server", "chunks");
+  const linked = new Set(
+    linkedFiles.map((file) => path.resolve(file)).filter((file) => isInsideDir(file, chunkRoot)),
+  );
+  if (linked.size === 0) return items;
+  const keep = filesystemEntryTraces(
+    distDir,
+    new Set(bundledEntries.map((file) => path.resolve(file))),
+  );
+  return items.filter((item) => {
+    // Explicit middleware file contracts keep their own copies.
+    if (item.kind !== "runtime-file" || !item.sourceAbsPath) return true;
+    const source = path.resolve(item.sourceAbsPath);
+    return !linked.has(source) || keep.has(source);
+  });
+}
+
 export function createArtifactPlan(
   model: NextBuildModel,
   supplement: ManifestSupplement,
@@ -1277,12 +1361,16 @@ export function createArtifactPlan(
     compatibilityFiles?: readonly CompatibilityPackageFile[];
     middleware?: BrrrdMiddleware;
     windowsBuildHost?: boolean;
+    /** Next build files the app bundle links and loads without the runtime filesystem. */
+    linkedFiles?: readonly string[];
+    /** Entry files the app bundle was built from. */
+    bundledEntries?: readonly string[];
   },
 ): ArtifactPlan {
   const allPublicPathnames = publicArtifactPathnames(model);
   const staticMeta = staticResponseMetaByPathname(supplement.staticResponseMeta);
   return {
-    items: omitNextServerSourceMaps(dedupePlanItems([
+    items: omitLinkedServerChunks(omitNextServerSourceMaps(dedupePlanItems([
       ...(options.hasAppBundle ? [appBundleArtifact(model, outDir)] : []),
       ...(options.compatibilityFiles ?? []).map((file) => artifactItem(model, {
         ...file,
@@ -1323,7 +1411,7 @@ export function createArtifactPlan(
       ...middlewareAdapterAssetArtifacts(model, options.middleware),
       ...middlewareArtifacts(model, options.middleware),
       ...nodeMiddlewareNextServerRuntimeArtifacts(model, options.middleware),
-    ]), model.distDir),
+    ]), model.distDir), model.distDir, options.linkedFiles ?? [], options.bundledEntries ?? []),
   };
 }
 

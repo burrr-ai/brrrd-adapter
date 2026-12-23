@@ -127,8 +127,15 @@ collected runtime files, including traced dependencies and both server chunk
 locations. The original maps remain in Next's build directory for separate
 debugging or error-reporting uploads; deployed server stack traces therefore use
 compiled code locations. Public/browser source maps and application `.map` data
-files are preserved. JavaScript chunks remain at both runtime locations required
-by Next and the app bundle.
+files are preserved.
+
+Turbopack server chunks linked into `bundles/app.js` are loaded from the bundle,
+so the package does not carry them a second time under `runtime/`. A chunk stays
+at both runtime chunk locations when an entry outside the bundle traces it:
+Next requires `server/instrumentation.js` from the filesystem, and that file
+reads its chunks from disk. Webpack chunks are loaded from the filesystem and are
+always packaged. The build-time `*.nft.json` traces and the per-entry manifests
+that Turbopack merges into root manifests are not packaged either.
 
 During `modifyConfig`, the adapter materializes its cache handler support files
 under `node_modules/.cache/@brrrd/adapter/` inside the app project. Both bundlers

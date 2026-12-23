@@ -27,6 +27,9 @@ export function prepareCompatibilityBundle(ctx: BuildContext) {
     packageFiles: (metafile: Metafile) => contributions.flatMap((contribution) => (
       contribution.packageFiles?.(metafile) ?? []
     )),
+    linkedFiles: (metafile: Metafile) => contributions.flatMap((contribution) => (
+      contribution.linkedFiles?.(metafile) ?? []
+    )),
   };
 }
 

@@ -14,7 +14,8 @@ const ABSOLUTE_ROOT_RE = /\b(?:var|const)\s+ABSOLUTE_ROOT\s*=\s*path\.resolve\(_
 
 type External = { id: string; importer: string; kind: "require-call" | "require-resolve" | "dynamic-import" };
 type ImportBinding = { specifier: string; resolved: ResolveResult };
-type NodeGraph = { contents: string; bindings: Map<string, ResolveResult> };
+type NodeGraph = { contents: string; bindings: Map<string, ResolveResult>; files: string[] };
+const GRAPH_NAMESPACE = "brrrd-node-graph";
 
 function memberName(node: any): string | undefined {
   return node?.type === "MemberExpression"
@@ -146,7 +147,7 @@ async function graphSource(ctx: BuildContext, build: PluginBuild): Promise<NodeG
     return `[${JSON.stringify(id)}]: () => require(${JSON.stringify(file)})`;
   });
   const asyncImports = [...imports].map(([id, binding]) => `[${JSON.stringify(id)}]: () => import(${JSON.stringify(binding.specifier)})`);
-  return { bindings, contents: `
+  return { bindings, files, contents: `
 const path = require('node:path');
 const chunks = Object.assign(Object.create(null), {${chunks.join(",\n")}});
 const imports = Object.assign(Object.create(null), {${asyncImports.join(",\n")}});
@@ -186,21 +187,24 @@ function connectRuntime(source: string): string {
   return `const __brrrdNodeGraph = require(${JSON.stringify(GRAPH)});\n${patched}`;
 }
 
-function createTurbopackServerRuntimePlugin(ctx: BuildContext): Plugin {
+function createTurbopackServerRuntimePlugin(ctx: BuildContext, linked: { files: string[] }): Plugin {
   return {
     name: "brrrd-turbopack-server-runtime",
     setup(build) {
       let graph: Promise<NodeGraph> | undefined;
-      const nodeGraph = () => graph ??= graphSource(ctx, build);
-      build.onResolve({ filter: /^brrrd:turbopack-node-graph$/ }, () => ({ path: GRAPH, namespace: "brrrd-node-graph" }));
-      build.onResolve({ filter: /^brrrd:turbopack-import:/, namespace: "brrrd-node-graph" }, async (args) => {
+      const nodeGraph = () => graph ??= graphSource(ctx, build).then((source) => {
+        linked.files = source.files;
+        return source;
+      });
+      build.onResolve({ filter: /^brrrd:turbopack-node-graph$/ }, () => ({ path: GRAPH, namespace: GRAPH_NAMESPACE }));
+      build.onResolve({ filter: /^brrrd:turbopack-import:/, namespace: GRAPH_NAMESPACE }, async (args) => {
         // Keep the decision made by the existing resolver in the source chunk's
         // context, including intentional runtime externals and optional imports.
         const resolved = (await nodeGraph()).bindings.get(args.path);
         if (!resolved) return { errors: [{ text: `Undeclared Turbopack import binding: ${args.path}` }] };
         return resolved;
       });
-      build.onLoad({ filter: /.*/, namespace: "brrrd-node-graph" }, async () => ({
+      build.onLoad({ filter: /.*/, namespace: GRAPH_NAMESPACE }, async () => ({
         contents: (await nodeGraph()).contents, loader: "js", resolveDir: ctx.projectDir,
       }));
       build.onLoad({ filter: RUNTIME_RE }, (args) => ({
@@ -213,5 +217,18 @@ function createTurbopackServerRuntimePlugin(ctx: BuildContext): Plugin {
 
 export const turbopackServerPolicy: CompatibilityPolicy = {
   name: "turbopack-server-runtime",
-  bundle: (ctx) => ({ plugins: [createTurbopackServerRuntimePlugin(ctx)] }),
+  bundle: (ctx) => {
+    const linked: { files: string[] } = { files: [] };
+    return {
+      plugins: [createTurbopackServerRuntimePlugin(ctx, linked)],
+      // Every chunk the graph names is a static require of the bundle, and the
+      // patched runtime loads chunks only through that graph. The graph module
+      // is in the metafile exactly when a bundled entry reached the runtime.
+      linkedFiles: (metafile) => (
+        Object.keys(metafile.inputs).some((input) => input.startsWith(`${GRAPH_NAMESPACE}:`))
+          ? linked.files
+          : []
+      ),
+    };
+  },
 };
