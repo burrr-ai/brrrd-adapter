@@ -342,6 +342,7 @@ export default async function dispatch(routeId, req, res) {
         js: exposeNextAppRenderStoragesFooter,
       },
       metafile: true,
+      minifyWhitespace: true,
       plugins: [
         createRuntimeDependencyPlugin(ctx),
         ...compatibility.plugins,
