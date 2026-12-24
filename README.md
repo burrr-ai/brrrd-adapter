@@ -137,6 +137,13 @@ reads its chunks from disk. Webpack chunks are loaded from the filesystem and ar
 always packaged. The build-time `*.nft.json` traces and the per-entry manifests
 that Turbopack merges into root manifests are not packaged either.
 
+`bundles/app.js` is written with whitespace minified, because esbuild otherwise
+re-expands the minified chunks it links. Identifiers and syntax are unchanged.
+Each `*_client-reference-manifest.js` under `runtime/` is a one-line stub that
+carries the SHA-256 of the manifest Next built. Its value ships once, in the
+`.brrrd-client-data.json` record beside it, and the manifest loader checks the
+record against that hash.
+
 During `modifyConfig`, the adapter materializes its cache handler support files
 under `node_modules/.cache/@brrrd/adapter/` inside the app project. Both bundlers
 use the adapter's IncrementalCache during the build. Webpack uses the adapter's

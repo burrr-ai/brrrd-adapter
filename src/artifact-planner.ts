@@ -41,7 +41,7 @@ import {
 import { basePath } from "./next-config.js";
 import { normalizeWindowsRequiredServerFiles } from "./posix-path.js";
 
-import { CLIENT_DATA_SUFFIX } from "./compatibility/next-client-manifest.js";
+import { CLIENT_DATA_SUFFIX, clientManifestStub } from "./compatibility/next-client-manifest.js";
 import type { CompatibilityPackageFile } from "./compatibility/types.js";
 
 const COMPRESS_EXTENSIONS = new Set([
@@ -491,7 +491,7 @@ function runtimeManifestArtifacts(model: NextBuildModel, windowsBuildHost: boole
   return items;
 }
 
-function clientReferenceArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
+function clientReferenceArtifacts(model: NextBuildModel, outDir: string): ArtifactPlanItem[] {
   const serverDir = path.join(model.distDir, "server");
   const appDir = path.join(serverDir, "app");
   if (!fs.existsSync(appDir)) return [];
@@ -505,10 +505,15 @@ function clientReferenceArtifacts(model: NextBuildModel): ArtifactPlanItem[] {
       }
       if (!entry.isFile() || !entry.name.endsWith("_client-reference-manifest.js")) continue;
       const rel = path.relative(serverDir, src).split(path.sep).join("/");
+      const hasRecord = fs.existsSync(
+        path.join(outDir, "runtime", ".next", "server", rel + CLIENT_DATA_SUFFIX),
+      );
       items.push(artifactItem(model, {
         id: `client-reference:${rel}`,
         kind: "runtime-manifest",
-        sourceAbsPath: src,
+        ...(hasRecord
+          ? { generatedContent: clientManifestStub(fs.readFileSync(src)) }
+          : { sourceAbsPath: src }),
         packagePath: packageJoin("runtime/.next/server", rel),
         mountPath: packageJoin(".next/server", rel),
         required: true,
@@ -1392,7 +1397,7 @@ export function createArtifactPlan(
       ...appPrerenderDataArtifacts(model, supplement),
       ...pprSegmentPrefetchArtifacts(model, supplement),
       ...runtimeManifestArtifacts(model, options.windowsBuildHost ?? path.sep === "\\"),
-      ...clientReferenceArtifacts(model),
+      ...clientReferenceArtifacts(model, outDir),
       ...walkFiles(path.join(outDir, "runtime", ".next", "server", "app"))
         .filter(file => file.endsWith(CLIENT_DATA_SUFFIX)).map(file => {
           const relative = path.relative(outDir, file).split(path.sep).join("/");

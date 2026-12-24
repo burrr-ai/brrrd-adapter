@@ -8,6 +8,12 @@ import type { CompatibilityPolicy } from "./types.js";
 
 const require = createRequire(import.meta.url);
 export const CLIENT_DATA_SUFFIX = ".brrrd-client-data.json";
+// The packaged manifest .js carries only the hash of the source it stands for;
+// its value ships once, in the client-data record beside it.
+export const CLIENT_MANIFEST_STUB_PREFIX = "// brrrd-static-client-manifest sha256:";
+export function clientManifestStub(source: string | Buffer): string {
+  return `${CLIENT_MANIFEST_STUB_PREFIX}${createHash("sha256").update(source).digest("hex")}\n`;
+}
 const LOADER_RE = /[\\/]next[\\/]dist[\\/]server[\\/]load-manifest\.external\.js$/;
 const VM_CALL = "(0, _vm.runInNewContext)(content, contextObject);";
 
@@ -98,7 +104,10 @@ function brrrdStaticClientManifest(path, content, contextObject) {
   if (relative === '..' || relative.startsWith('..' + paths.sep) || paths.isAbsolute(relative)) return false;
   const key = relative.split(paths.sep).join('/');
   if (!Object.prototype.hasOwnProperty.call(records, key)) return false;
-  const actual = require('node:crypto').createHash('sha256').update(content).digest('hex');
+  const stub = ${JSON.stringify(CLIENT_MANIFEST_STUB_PREFIX)};
+  const actual = content.startsWith(stub) && /^[0-9a-f]{64}\\n$/.test(content.slice(stub.length))
+    ? content.slice(stub.length, -1)
+    : require('node:crypto').createHash('sha256').update(content).digest('hex');
   if (actual !== records[key]) throw new Error('compiled Next client manifest source changed: ' + path);
   const record = loadManifest(path + ${JSON.stringify(CLIENT_DATA_SUFFIX)}, false);
   if (record.version !== 1 || record.sourceSha256 !== actual

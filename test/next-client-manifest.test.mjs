@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import test from 'node:test';
 
-import { adaptManifestLoader, assertStaticClientManifest, emitClientManifestData, CLIENT_DATA_SUFFIX } from '../dist/compatibility/next-client-manifest.js';
+import { adaptManifestLoader, assertStaticClientManifest, clientManifestStub, emitClientManifestData, CLIENT_DATA_SUFFIX } from '../dist/compatibility/next-client-manifest.js';
 
 const require=createRequire(import.meta.url);
 const loader=require.resolve('next/dist/server/load-manifest.external.js');
@@ -70,4 +70,14 @@ test('compiled lookup is confined to immutable artifact root, with normal path r
   const relativeEscape=path.relative(path.dirname(f.target),external);
   const escapedPath=path.dirname(f.target)+'/'+relativeEscape;
   assert.ok(f.exports.evalManifest(escapedPath,false).__RSC_MANIFEST);
+});
+
+test('a packaged hash stub loads the same value as the full source, and a foreign hash is refused',t=>{
+  const f=fixture(t);const full=f.exports.evalManifest(f.target,false);
+  fs.writeFileSync(f.target,clientManifestStub(data));
+  assert.ok(fs.statSync(f.target).size<120);
+  assert.deepEqual(f.exports.evalManifest(f.target,false),full);
+  fs.writeFileSync(f.target,clientManifestStub(data+' '));assert.throws(()=>f.exports.evalManifest(f.target,false),/source changed/);
+  // Only the exact stub form stands for a hash; anything else is hashed as source.
+  fs.writeFileSync(f.target,clientManifestStub(data)+' ');assert.throws(()=>f.exports.evalManifest(f.target,false),/source changed/);
 });

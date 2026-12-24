@@ -5,7 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createArtifactPlan, manifestArtifacts } from "../dist/artifact-planner.js";
+import { createArtifactPlan, executeArtifactPlan, manifestArtifacts } from "../dist/artifact-planner.js";
+import { clientManifestStub, emitClientManifestData } from "../dist/compatibility/next-client-manifest.js";
 import { bundleAppHandler } from "../dist/bundler.js";
 import { checkExternalAliasPreflight } from "../dist/external-preflight.js";
 import { createNextBuildModel } from "../dist/model.js";
@@ -144,4 +145,51 @@ test("external alias preflight reads chunks that exist only in the app bundle", 
   fs.writeFileSync(bundle, 'e.y("@libsql/client-7664182d7c51b711/web");\n');
   const { unresolved } = checkExternalAliasPreflight(f.outDir);
   assert.deepEqual(unresolved.map((ref) => ref.alias), ["@libsql/client-7664182d7c51b711"]);
+});
+
+test("external alias preflight detects minified imports in the app bundle", (t) => {
+  const f = fixture(t);
+  const bundle = path.join(f.outDir, "bundles", "app.js");
+  const alias = "@libsql/client-7664182d7c51b711";
+  fs.mkdirSync(path.dirname(bundle), { recursive: true });
+  fs.writeFileSync(bundle, [
+    `import { a } from "${alias}/spaced";`,
+    `import{b}from"${alias}/minified";`,
+    `import"${alias}/side-effect";`,
+    `import("${alias}/dynamic");`,
+    `otherfrom\`${alias}/ignored\`;`,
+    `$import\`${alias}/ignored\`;`,
+  ].join("\n"));
+  const { unresolved } = checkExternalAliasPreflight(f.outDir);
+  assert.deepEqual(unresolved.map((ref) => ref.specifier), [
+    `${alias}/spaced`, `${alias}/minified`, `${alias}/side-effect`, `${alias}/dynamic`,
+  ]);
+});
+
+test("a client reference manifest with a client-data record ships as a hash stub", (t) => {
+  const f = fixture(t);
+  const source = 'globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST["/page"]={"clientModules":{}};';
+  const page = f.write("server/app/page.js", "module.exports = {};\n");
+  f.write("server/app/page_client-reference-manifest.js", source);
+  const model = createNextBuildModel({
+    projectDir: f.root, repoRoot: f.root, distDir: f.distDir, config: {},
+    nextVersion: "16.4.6", buildId: "test-build",
+    outputs: {
+      pages: [], appPages: [{ id: "/", pathname: "/", filePath: page, assets: {} }],
+      appRoutes: [], pagesApi: [], prerenders: [], staticFiles: [],
+    },
+  });
+  const packagePath = "runtime/.next/server/app/page_client-reference-manifest.js";
+  const packaged = () => {
+    fs.rmSync(path.join(f.outDir, packagePath), { force: true });
+    executeArtifactPlan(createArtifactPlan(model, emptySupplement, f.outDir, { hasAppBundle: false }), f.outDir);
+    return fs.readFileSync(path.join(f.outDir, packagePath), "utf8");
+  };
+
+  // Without a record the runtime would have to evaluate the source itself.
+  assert.equal(packaged(), source);
+
+  emitClientManifestData({ projectDir: f.root, distDir: f.distDir, outDir: f.outDir, buildId: "test-build" });
+  assert.equal(packaged(), clientManifestStub(source));
+  assert.ok(fs.existsSync(path.join(f.outDir, `${packagePath}.brrrd-client-data.json`)));
 });

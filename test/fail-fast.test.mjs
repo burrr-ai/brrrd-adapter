@@ -3103,11 +3103,11 @@ test("onBuildComplete patches bundled Turbopack server runtime root", async () =
   );
   assert.match(appBundle, /__brrrd_turbopack_runtime_root/);
   assert.equal(
-    appBundle.match(/globalThis\.__brrrd_turbopack_runtime_root \|\| path\.resolve/g)?.length,
+    appBundle.match(/globalThis\.__brrrd_turbopack_runtime_root\s*\|\|\s*path\.resolve/g)?.length,
     2,
   );
   assert.equal(
-    appBundle.match(/globalThis\.__brrrd_turbopack_dist_root \|\| path\.resolve/g)?.length,
+    appBundle.match(/globalThis\.__brrrd_turbopack_dist_root\s*\|\|\s*path\.resolve/g)?.length,
     2,
   );
 });
@@ -3141,14 +3141,14 @@ test("onBuildComplete packages compiled Wasm for next/og without traced sharp na
   const appBundle = fs.readFileSync(path.join(bundleDir, "app.js"), "utf8");
   assert.match(appBundle, /index\.edge\.js/);
   assert.doesNotMatch(appBundle, /index\.node\.js/);
-  assert.doesNotMatch(appBundle, /from "stream"/);
-  assert.doesNotMatch(appBundle, /from "fs"/);
+  assert.doesNotMatch(appBundle, /from\s*"stream"/);
+  assert.doesNotMatch(appBundle, /from\s*"fs"/);
   const packageDir = path.dirname(bundleDir);
   const manifest = JSON.parse(fs.readFileSync(path.join(packageDir, "manifest.json"), "utf8"));
   const modules = ["resvg.wasm", "yoga.wasm"].map((name) => `runtime/.brrrd/next-og/${name}`);
   assert.deepEqual(manifest.execution.wasmModulesV1, modules);
   for (const packagePath of modules) {
-    assert.ok(appBundle.includes(`from "../${packagePath}"`));
+    assert.ok(appBundle.includes(`from"../${packagePath}"`));
     assert.ok(manifest.artifacts.some((item) => item.packagePath === packagePath && item.required && item.immutable));
     const source = require.resolve(`next/dist/compiled/@vercel/og/${path.basename(packagePath)}`);
     assert.deepEqual(fs.readFileSync(path.join(packageDir, packagePath)), fs.readFileSync(source));
@@ -3183,7 +3183,7 @@ test("onBuildComplete rewrites Next compiled next/og node entry to edge", async 
   const appBundle = fs.readFileSync(path.join(root, "dist", "brrrd", "bundles", "app.js"), "utf8");
   assert.match(appBundle, /index\.edge\.js/);
   assert.doesNotMatch(appBundle, /index\.node\.js/);
-  assert.doesNotMatch(appBundle, /from "stream"/);
+  assert.doesNotMatch(appBundle, /from\s*"stream"/);
 });
 
 test("onBuildComplete rejects direct sharp usage even when next/og is present", async () => {
