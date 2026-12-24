@@ -97,6 +97,11 @@ export async function onBuildComplete(
   const artifactPlan = createArtifactPlan(model, supplement, outDir, {
     hasAppBundle: bundle !== undefined,
     compatibilityFiles: bundle?.packageFiles,
+    linkedFiles: bundle?.linkedFiles,
+    bundledEntries: [
+      ...nodeOutputs.map((output) => output.filePath),
+      ...(nodeProxy ? [nodeProxy.filePath] : []),
+    ],
     middleware,
     windowsBuildHost: options.windowsBuildHost,
   });

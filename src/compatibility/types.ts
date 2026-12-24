@@ -15,6 +15,11 @@ export type CompatibilityPackageFile = Omit<BrrrdArtifact, "kind"> & {
 export type CompatibilityBundle = {
   plugins: Plugin[];
   packageFiles?(metafile: Metafile): CompatibilityPackageFile[];
+  /**
+   * Absolute paths of Next build files whose code the app bundle now carries
+   * and loads without touching the runtime filesystem.
+   */
+  linkedFiles?(metafile: Metafile): string[];
 };
 
 export type CompatibilityPolicy = {
