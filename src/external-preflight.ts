@@ -25,8 +25,9 @@ const HASH_SUFFIX = /-[0-9a-f]{12,}$/;
 //   import("<id>")         raw dynamic import
 //   require("<id>")        raw require
 //   from "<id>"            static import
+//   import "<id>"          side-effect import
 const SPECIFIER_RE =
-  /(?:\b[exy]\(|\bimport\(|\brequire\(|\bfrom\s+)["'`]([^"'`]+)["'`]/g;
+  /(?:\b[exy]\(|\brequire\(|(?<![$\p{ID_Continue}\u200c\u200d])(?:from\s*|import(?:\(|\s*)))["'`]([^"'`]+)["'`]/gu;
 
 export interface SyntheticAliasRef {
   /** The full specifier, e.g. `@libsql/client-<hash>/web`. */

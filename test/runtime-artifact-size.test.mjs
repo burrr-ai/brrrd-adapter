@@ -147,6 +147,25 @@ test("external alias preflight reads chunks that exist only in the app bundle", 
   assert.deepEqual(unresolved.map((ref) => ref.alias), ["@libsql/client-7664182d7c51b711"]);
 });
 
+test("external alias preflight detects minified imports in the app bundle", (t) => {
+  const f = fixture(t);
+  const bundle = path.join(f.outDir, "bundles", "app.js");
+  const alias = "@libsql/client-7664182d7c51b711";
+  fs.mkdirSync(path.dirname(bundle), { recursive: true });
+  fs.writeFileSync(bundle, [
+    `import { a } from "${alias}/spaced";`,
+    `import{b}from"${alias}/minified";`,
+    `import"${alias}/side-effect";`,
+    `import("${alias}/dynamic");`,
+    `otherfrom\`${alias}/ignored\`;`,
+    `$import\`${alias}/ignored\`;`,
+  ].join("\n"));
+  const { unresolved } = checkExternalAliasPreflight(f.outDir);
+  assert.deepEqual(unresolved.map((ref) => ref.specifier), [
+    `${alias}/spaced`, `${alias}/minified`, `${alias}/side-effect`, `${alias}/dynamic`,
+  ]);
+});
+
 test("a client reference manifest with a client-data record ships as a hash stub", (t) => {
   const f = fixture(t);
   const source = 'globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST["/page"]={"clientModules":{}};';
